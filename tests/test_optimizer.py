@@ -99,3 +99,53 @@ def test_export_calibration_report_txt(tmp_path):
     assert "PLAN DE MEJORA Y RECOMENDACIONES" in content
     assert "DETALLE RONDA POR RONDA" in content
     assert "CURVA BAYESIANA" in content
+
+
+def test_multiday_summary_and_export_csv(tmp_path):
+    from aimsense.storage import UserProfile, compute_multiday_summary, export_sessions_csv
+
+    prof = UserProfile(
+        game_id="fortnite",
+        dpi=800.0,
+        cm_per_360=22.9,
+        sessions=[
+            {
+                "timestamp": "2026-12-10 14:00",
+                "scenario_id": "pure_track",
+                "game_id": "fortnite",
+                "dpi": 800.0,
+                "cm_per_360": 23.0,
+                "score": 60.0,
+                "accuracy_pct": 65.0,
+                "avg_ttk_ms": 520.0,
+                "overshoot_rate": 0.28,
+                "undershoot_rate": 0.18,
+            },
+            {
+                "timestamp": "2026-12-11 18:00",
+                "scenario_id": "shoot_track",
+                "game_id": "fortnite",
+                "dpi": 800.0,
+                "cm_per_360": 22.9,
+                "score": 78.0,
+                "accuracy_pct": 80.0,
+                "avg_ttk_ms": 400.0,
+                "overshoot_rate": 0.16,
+                "undershoot_rate": 0.12,
+            },
+        ],
+    )
+    summary = compute_multiday_summary(prof)
+    assert summary["total_sessions"] == 2
+    assert summary["active_days"] == 2
+    assert summary["best_score"] == 78.0
+    assert summary["first_day_avg"] == 60.0
+    assert summary["latest_day_avg"] == 78.0
+    assert summary["delta_vs_day1"] == 18.0
+
+    csv_path = export_sessions_csv(prof, output_path=tmp_path / "historial.csv")
+    assert csv_path.exists()
+    csv_text = csv_path.read_text(encoding="utf-8-sig")
+    assert "timestamp,game_id,dpi,cm_per_360,scenario_id,score" in csv_text
+    assert "2026-12-10 14:00,fortnite,800.0,23.0,pure_track,60.0" in csv_text
+    assert "2026-12-11 18:00,fortnite,800.0,22.9,shoot_track,78.0" in csv_text

@@ -600,3 +600,102 @@ def build_progressive_stages(game_id: str) -> List[ProgressiveStageSpec]:
             goal_note="Nivel Pro completo con recarga, recoil y dispersión en peeks desde cobertura.",
         ),
     ]
+
+
+def build_warmup_stages(game_id: str) -> List[ProgressiveStageSpec]:
+    """Build a focused ~3-minute Daily Warmup routine (4 rounds x 40s) at active sensitivity."""
+    cat = get_game(game_id).category
+    if cat == "tracking_br":
+        return [
+            ProgressiveStageSpec(
+                stage_num=1,
+                title="Warmup 1/4: Tracking Puro 3D",
+                scenario_id="pure_track",
+                difficulty_id="easy",
+                weapon_id="none",
+                mechanics_id="pure",
+                aim_mode="ads",
+                duration_s=40.0,
+                goal_note="Suelta la muñeca y el brazo siguiendo planeos y curvas sin disparar.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=2,
+                title="Warmup 2/4: Box-Fight & Shotgun",
+                scenario_id="close_box",
+                difficulty_id="medium",
+                weapon_id="shotgun",
+                mechanics_id="pure",
+                aim_mode="hipfire",
+                duration_s=40.0,
+                goal_note="Flicks cercanos con saltos verticales y eje Y.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=3,
+                title="Warmup 3/4: Control de Bloom (AR)",
+                scenario_id="strafe_peek",
+                difficulty_id="medium",
+                weapon_id="ar",
+                mechanics_id="bloom",
+                aim_mode="ads",
+                duration_s=40.0,
+                goal_note="Ráfagas cortas y first-shot accuracy en ADS.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=4,
+                title="Warmup 4/4: Tracking + Disparo Completo",
+                scenario_id="shoot_track",
+                difficulty_id="medium",
+                weapon_id="ar",
+                mechanics_id="full",
+                aim_mode="ads",
+                duration_s=40.0,
+                goal_note="Recoil + bloom + recarga antes de entrar a partida.",
+            ),
+        ]
+
+    return [
+        ProgressiveStageSpec(
+            stage_num=1,
+            title="Warmup 1/4: Tracking Puro 3D",
+            scenario_id="pure_track",
+            difficulty_id="easy",
+            weapon_id="none",
+            mechanics_id="pure",
+            aim_mode="hipfire",
+            duration_s=40.0,
+            goal_note="Activa muñeca y antebrazo con seguimiento limpio sin clics.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=2,
+            title="Warmup 2/4: Micro-Flick (Sixshot)",
+            scenario_id="micro_flick",
+            difficulty_id="medium",
+            weapon_id="pistol",
+            mechanics_id="pure",
+            aim_mode="hipfire",
+            duration_s=40.0,
+            goal_note="Confirmación 1-tap precisa a altura de cabeza.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=3,
+            title="Warmup 3/4: Wide Flick (Bloom)",
+            scenario_id="wide_flick",
+            difficulty_id="medium",
+            weapon_id="ar",
+            mechanics_id="bloom",
+            aim_mode="hipfire",
+            duration_s=40.0,
+            goal_note="Transferencias amplias con reset limpio de dispersión.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=4,
+            title="Warmup 4/4: Angle Hold (Pro)",
+            scenario_id="angle_hold",
+            difficulty_id="hard",
+            weapon_id="ar",
+            mechanics_id="full",
+            aim_mode="hipfire",
+            duration_s=40.0,
+            goal_note="Peeks desde cobertura con recoil y bloom reales.",
+        ),
+    ]

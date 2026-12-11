@@ -64,7 +64,7 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
             elif tab == "converter":
                 app._draw_converter_tab(mpos)
             elif tab == "analytics":
-                app._draw_analytics_tab()
+                app._draw_analytics_tab(mpos)
             elif tab == "settings":
                 app._draw_settings_tab(mpos)
 
@@ -87,6 +87,42 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
         app._draw_train_tab(mpos)
         app.tab = "settings"
         app._draw_settings_tab(mpos)
+        app.profile.sessions.extend([
+            {
+                "timestamp": "2026-12-10 15:00",
+                "scenario_id": "micro_flick",
+                "game_id": "fortnite",
+                "dpi": 800.0,
+                "cm_per_360": 24.0,
+                "score": 68.0,
+                "accuracy_pct": 72.0,
+                "avg_ttk_ms": 480.0,
+                "overshoot_rate": 0.25,
+                "undershoot_rate": 0.15,
+            },
+            {
+                "timestamp": "2026-12-11 16:00",
+                "scenario_id": "shoot_track",
+                "game_id": "fortnite",
+                "dpi": 800.0,
+                "cm_per_360": 24.0,
+                "score": 81.5,
+                "accuracy_pct": 84.0,
+                "avg_ttk_ms": 410.0,
+                "overshoot_rate": 0.14,
+                "undershoot_rate": 0.12,
+            },
+        ])
+        app.tab = "analytics"
+        analytics_actions = app._draw_analytics_tab((1050, 90))
+        assert any(tag == "export_csv" for tag, _ in analytics_actions)
+
+        app.sound.play("shot_light")
+        app.sound.play("headshot")
+        app.sound.enabled = False
+        app.profile.sound_enabled = False
+        app.sound.play("hit")
+
         for res_id in ("1366x768", "1920x1080", "2560x1440", "1280x720"):
             app._set_resolution(res_id)
             app._draw_header(mpos)
@@ -108,6 +144,8 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
         assert app2.profile.scope_multiplier_pct == 49.0
         assert app2.profile.fullscreen is True
         assert app2.profile.resolution == "1366x768"
+        assert app2.profile.sound_enabled is False
+        assert app2.sound.enabled is False
         assert app2.screen.get_size() == (1366, 768)
     finally:
         pygame.quit()

@@ -17,19 +17,21 @@ Herramienta de escritorio 100% local, gratuita y sin suscripciones diseñada par
    - **Armas reales:** `Sin arma` (Tracking Puro), `Pistola Táctica (Semi)`, `Escopeta Pump (Semi)`, `Fusil AR (Auto)`, `Subfusil SMG (Auto)` y `Francotirador (Scope)` con cadencia anti-spam, cargador y recarga `[R]`.
    - **4 Reglas de Mecánica:** `Puro`, `Solo Bloom`, `Solo Recoil` y `Completo`.
    - **8 Escenarios 3D:** `Micro-Flick`, `Wide Flick & Giros`, `Angle Hold`, `Strafe Peek`, `Tracking Puro 3D`, `Tracking + Disparo`, `Box-Fight & Shotgun` y `Mira / Scope Lejana`.
+   - **Warmup Diario (3m):** rutina guiada de 4 rondas encadenadas (40s c/u) con tu sensibilidad actual.
 
 3. **Conversor Universal de Sensibilidad**
    - Conversión física exacta preservando `cm/360` y `eDPI` entre **Valorant**, **CS2 / CS:GO**, **Apex Legends**, **Overwatch 2**, **Fortnite (%)** y **Rainbow Six Siege**.
 
-4. **Analíticas y Personalización**
-   - Historial local persistente en `data/profile.json`.
-   - Personalización completa de mira (crosshair): color, largo, gap, grosor y punto central.
+4. **Analíticas Multi-Día, Audio Táctico y Personalización**
+   - Comparativa Día 1 vs Hoy, precisión media, tendencia Overshoot/Undershoot y exportación **`Exportar Historial (.CSV)`** compatible con Excel.
+   - **Audio táctico procedural** (`disparo`, `hitmarker`, `headshot`, `recarga`, `bloqueo anti-spam`) con interruptor **Sonido ON/OFF** en `Ajustes` (sin archivos externos).
+   - Historial y ajustes persistentes en `%LOCALAPPDATA%\AimSenseLab\profile.json`, selector de resoluciones (`1280×720`, `1366×768`, `1600×900`, `1920×1080`, `2560×1440`), pantalla completa adaptativa (`F11`) y mira configurable.
 
 ## Descarga rápida para probar (sin instalar Python)
 
 1. Entra a la sección **Releases** (a la derecha en GitHub) y descarga **`AimSense-AI.exe`**.
 2. Haz doble clic en `AimSense-AI.exe` (si Windows muestra SmartScreen por ser una app personal sin firma, pulsa **Más información → Ejecutar de todas formas**).
-3. El programa guardará tu perfil e historial en una carpeta `data/` junto al `.exe`.
+3. El programa guardará automáticamente tu perfil e historial en `%LOCALAPPDATA%\AimSenseLab\profile.json` (mantiene tus ajustes entre versiones del `.exe`).
 
 ## Instalación rápida desde código fuente (opcional)
 

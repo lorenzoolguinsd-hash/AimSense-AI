@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+import csv
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,7 @@ class UserProfile:
     crosshair_dot: bool = True
     fullscreen: bool = False
     resolution: str = "auto"  # "auto" | "1280x720" | "1366x768" | "1600x900" | "1920x1080" | "2560x1440"
+    sound_enabled: bool = True
     sessions: List[Dict[str, Any]] = field(default_factory=list)
     calibrations: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -150,6 +152,7 @@ def load_profile(path: Optional[Path] = None) -> UserProfile:
             crosshair_dot=bool(data.get("crosshair_dot", True)),
             fullscreen=bool(data.get("fullscreen", False)),
             resolution=str(data.get("resolution", "auto")),
+            sound_enabled=bool(data.get("sound_enabled", True)),
             sessions=list(data.get("sessions", [])),
             calibrations=list(data.get("calibrations", [])),
         )
@@ -306,4 +309,86 @@ def export_calibration_report_txt(
 
     lines.append("======================================================================")
     output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return output_path
+
+
+def compute_multiday_summary(profile: UserProfile) -> Dict[str, Any]:
+    """Compute multi-day progression KPIs across saved training/calibration sessions."""
+    sessions = profile.sessions
+    if not sessions:
+        return {
+            "total_sessions": 0,
+            "active_days": 0,
+            "best_score": 0.0,
+            "first_day_avg": 0.0,
+            "latest_day_avg": 0.0,
+            "delta_vs_day1": 0.0,
+            "avg_accuracy": 0.0,
+            "avg_ttk_ms": 0.0,
+            "avg_overshoot_pct": 0.0,
+            "avg_undershoot_pct": 0.0,
+        }
+
+    by_day: Dict[str, List[float]] = {}
+    for s in sessions:
+        day = str(s.get("timestamp", ""))[:10] or "unknown"
+        by_day.setdefault(day, []).append(float(s.get("score", 0.0)))
+
+    ordered_days = sorted(by_day.keys())
+    first_scores = by_day[ordered_days[0]]
+    latest_scores = by_day[ordered_days[-1]]
+    first_avg = sum(first_scores) / len(first_scores)
+    latest_avg = sum(latest_scores) / len(latest_scores)
+
+    n = len(sessions)
+    return {
+        "total_sessions": n,
+        "active_days": len(ordered_days),
+        "best_score": round(max(float(s.get("score", 0.0)) for s in sessions), 1),
+        "first_day_avg": round(first_avg, 1),
+        "latest_day_avg": round(latest_avg, 1),
+        "delta_vs_day1": round(latest_avg - first_avg, 1),
+        "avg_accuracy": round(sum(float(s.get("accuracy_pct", 0.0)) for s in sessions) / n, 1),
+        "avg_ttk_ms": round(sum(float(s.get("avg_ttk_ms", 0.0)) for s in sessions) / n, 0),
+        "avg_overshoot_pct": round(sum(float(s.get("overshoot_rate", 0.0)) for s in sessions) / n * 100.0, 0),
+        "avg_undershoot_pct": round(sum(float(s.get("undershoot_rate", 0.0)) for s in sessions) / n * 100.0, 0),
+    }
+
+
+def export_sessions_csv(
+    profile: UserProfile,
+    output_path: Optional[Path] = None,
+) -> Path:
+    """Export all recorded sessions to a UTF-8-SIG CSV ready for Excel/Google Sheets."""
+    now = datetime.now()
+    if output_path is None:
+        downloads = Path.home() / "Downloads"
+        target_dir = downloads if downloads.is_dir() else (DEFAULT_DATA_DIR / "reportes")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        output_path = target_dir / f"AimSense_Lab_Historial_{now.strftime('%Y%m%d_%H%M%S')}.csv"
+    else:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fields = [
+        "timestamp",
+        "game_id",
+        "dpi",
+        "cm_per_360",
+        "scenario_id",
+        "score",
+        "accuracy_pct",
+        "headshot_pct",
+        "avg_ttk_ms",
+        "avg_reaction_ms",
+        "overshoot_rate",
+        "undershoot_rate",
+        "path_efficiency",
+        "jitter_index",
+        "targets_hit",
+    ]
+    with output_path.open("w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.DictWriter(fh, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        for s in profile.sessions:
+            writer.writerow({k: s.get(k, "") for k in fields})
     return output_path

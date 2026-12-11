@@ -6,6 +6,7 @@ import math
 from typing import Optional
 import pygame
 
+from aimsense.audio import SoundEngine
 from aimsense.games import cm360_to_sens, deg_per_count, format_sens, get_game
 from aimsense.renderer3d import CrosshairConfig, RangeRenderer3D
 from aimsense.scenarios import SCENARIOS, ScenarioDirector, target_angles_deg
@@ -38,6 +39,7 @@ def run_fps_round(
     weapon_id: Optional[str] = None,
     difficulty_id: str = "medium",
     mechanics_id: Optional[str] = None,
+    sound_engine: Optional[SoundEngine] = None,
 ) -> Optional[RoundMetrics]:
     """
     Run one interactive 3D FPS round with raw relative mouse movement and weapon physics.
@@ -172,7 +174,10 @@ def run_fps_round(
                         paused = False
                         _set_relative_mouse(True)
                     elif (not paused) and ev.key == pygame.K_r:
+                        was_rel = weapon.is_reloading
                         weapon.start_reload()
+                        if sound_engine and weapon.is_reloading and not was_rel:
+                            sound_engine.play("reload")
                 elif (not paused) and ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     click_edge = True
 
@@ -224,7 +229,14 @@ def run_fps_round(
                 )
                 if not fired and weapon.spam_blocks > prev_blocks and click_edge:
                     tracker.record_spam_attempt()
+                    if sound_engine:
+                        sound_engine.play("spam_block")
                 if fired:
+                    if sound_engine:
+                        skey = "shot_heavy" if weapon.spec.id in ("shotgun", "sniper") else "shot_light"
+                        sound_engine.play(skey)
+                        if weapon.is_reloading:
+                            sound_engine.play("reload")
                     hit_target, is_hs = renderer.check_hit(
                         cam_yaw,
                         cam_pitch,
@@ -234,6 +246,8 @@ def run_fps_round(
                         spread_dpitch_deg=sp_dpitch,
                     )
                     renderer.trigger_shot_fx(hit=hit_target is not None, is_headshot=is_hs)
+                    if sound_engine and hit_target is not None:
+                        sound_engine.play("headshot" if is_hs else "hit")
                     if hit_target is not None:
                         ty, tp, _ = target_angles_deg(hit_target)
                         if tracker._active_target_id != hit_target.id:

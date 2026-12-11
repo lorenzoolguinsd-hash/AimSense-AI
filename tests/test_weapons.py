@@ -1,6 +1,6 @@
 """Unit tests for weapons, anti-spam cadence, bloom, recoil, ammo, and 5-stage progression."""
 
-from aimsense.optimizer import build_progressive_stages
+from aimsense.optimizer import build_progressive_stages, build_warmup_stages
 from aimsense.scenarios import ScenarioDirector
 from aimsense.weapons import WeaponState
 
@@ -72,3 +72,10 @@ def test_multi_hit_target_hp_and_progressive_stages():
     assert len(stages_val) == 5
     assert stages_val[0].scenario_id == "pure_track"
     assert stages_val[1].weapon_id == "pistol"
+
+    warmup_fn = build_warmup_stages("fortnite")
+    assert len(warmup_fn) == 4
+    assert all(s.duration_s == 40.0 for s in warmup_fn)
+    warmup_val = build_warmup_stages("valorant")
+    assert len(warmup_val) == 4
+    assert all(s.duration_s == 40.0 for s in warmup_val)

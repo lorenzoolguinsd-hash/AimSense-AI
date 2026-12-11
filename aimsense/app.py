@@ -7,6 +7,7 @@ import os
 from typing import Callable, List, Optional, Sequence, Tuple
 import pygame
 
+from aimsense.audio import SoundEngine
 from aimsense.games import (
     GAMES,
     cm360_to_sens,
@@ -21,6 +22,7 @@ from aimsense.optimizer import (
     CalibrationResult,
     SensitivityOptimizer,
     build_progressive_stages,
+    build_warmup_stages,
 )
 from aimsense.renderer3d import RangeRenderer3D
 from aimsense.scenarios import SCENARIOS
@@ -28,7 +30,9 @@ from aimsense.storage import (
     UserProfile,
     append_calibration_record,
     append_training_session,
+    compute_multiday_summary,
     export_calibration_report_txt,
+    export_sessions_csv,
     load_profile,
     save_profile,
 )
@@ -299,6 +303,7 @@ class AimSenseApp:
         self.vp = UIViewport(self.screen)
         self._apply_display_mode(self.profile.fullscreen, self.profile.resolution)
         self.clock = pygame.time.Clock()
+        self.sound = SoundEngine(enabled=self.profile.sound_enabled)
 
         self.tab: str = "ai"  # ai | train | converter | analytics | settings
         self.status_msg: str = ""
@@ -713,6 +718,7 @@ class AimSenseApp:
                 weapon_id=weap_id,
                 difficulty_id=diff_id,
                 mechanics_id=mech_id,
+                sound_engine=self.sound,
             )
             if metrics is None:
                 self.status_msg = "Calibración cancelada."
@@ -1030,11 +1036,49 @@ class AimSenseApp:
             weapon_id=self.selected_weapon,
             difficulty_id=self.selected_difficulty,
             mechanics_id=self.selected_mechanics,
+            sound_engine=self.sound,
         )
         if m is not None:
             self.last_round_metrics = m
             append_training_session(self.profile, m)
             self.status_msg = f"Ronda guardada: {m.composite_score:.1f}/100 ({m.accuracy_pct:.1f}% precisión)"
+
+    def _run_warmup_flow(self) -> None:
+        """Run the 4-round ~3 minute Daily Warmup routine at the user's active sensitivity."""
+        stages = build_warmup_stages(self.profile.game_id)
+        crosshair = self.profile.to_crosshair()
+        results: List[RoundMetrics] = []
+        for st in stages:
+            m = run_fps_round(
+                self.screen,
+                self.clock,
+                scenario_id=st.scenario_id,
+                cm_per_360=self.profile.cm_per_360,
+                dpi=self.profile.dpi,
+                game_id=self.profile.game_id,
+                duration_s=st.duration_s,
+                crosshair=crosshair,
+                round_banner=st.title,
+                rationale=st.goal_note,
+                y_axis_ratio=self.profile.y_axis_ratio,
+                ads_multiplier_pct=self.profile.ads_multiplier_pct,
+                scope_multiplier_pct=self.profile.scope_multiplier_pct,
+                aim_mode=st.aim_mode,
+                weapon_id=st.weapon_id,
+                difficulty_id=st.difficulty_id,
+                mechanics_id=st.mechanics_id,
+                sound_engine=self.sound,
+            )
+            if m is None:
+                self.status_msg = "Calentamiento cancelado."
+                return
+            results.append(m)
+            append_training_session(self.profile, m)
+
+        self.last_round_metrics = results[-1]
+        avg_sc = sum(r.composite_score for r in results) / len(results)
+        avg_ac = sum(r.accuracy_pct for r in results) / len(results)
+        self.status_msg = f"¡Warmup diario completado! Score medio: {avg_sc:.1f}/100 | Precisión: {avg_ac:.1f}%"
 
     def _draw_train_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
@@ -1140,14 +1184,23 @@ class AimSenseApp:
             tx += 84
 
         launch_btn = Button(
-            pygame.Rect(668, 326, 558, 44),
+            pygame.Rect(668, 326, 362, 44),
             f"Jugar {spec.name} ({int(self.train_duration_s)}s)",
             bg=ACCENT_DARK,
             border=ACCENT,
         )
+        warmup_btn = Button(
+            pygame.Rect(1040, 326, 186, 44),
+            "Warmup Diario (3m)",
+            bg=(28, 72, 120),
+            border=BLUE,
+        )
         launch_btn.draw(vp, self.font_h2, launch_btn.hit(lpos))
+        warmup_btn.draw(vp, self.font_sm, warmup_btn.hit(lpos))
         if launch_btn.hit(lpos):
             actions.append(("launch_train", self._launch_training))
+        if warmup_btn.hit(lpos):
+            actions.append(("warmup", self._run_warmup_flow))
 
         vp.draw_line(BORDER, (668, 384), (1226, 384), 1)
         vp.blit(self.font_h2.render("Última Ronda Completada", True, TEXT), (668, 396))
@@ -1300,24 +1353,62 @@ class AimSenseApp:
 
         return actions
 
-    def _draw_analytics_tab(self) -> None:
+    def _draw_analytics_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
-        vp.blit(self.font_h1.render("Analíticas y Progreso", True, TEXT), (30, 80))
+        actions: List[Tuple[str, Callable[[], None]]] = []
+        vp.blit(self.font_h1.render("Analíticas Multi-Día y Progreso", True, TEXT), (30, 78))
+
+        def export_csv() -> None:
+            out_path = export_sessions_csv(self.profile)
+            self.status_msg = f"Historial exportado: {out_path}"
+            if os.name == "nt" and os.environ.get("SDL_VIDEODRIVER") != "dummy":
+                try:
+                    os.startfile(str(out_path))  # type: ignore[attr-defined]
+                except Exception:
+                    pass
+
+        csv_btn = Button(
+            pygame.Rect(1010, 76, 240, 36),
+            "Exportar Historial (.CSV)",
+            bg=(28, 72, 120),
+            border=BLUE,
+        )
+        csv_btn.draw(vp, self.font_sm, csv_btn.hit(lpos))
+        if csv_btn.hit(lpos):
+            actions.append(("export_csv", export_csv))
+
+        summary = compute_multiday_summary(self.profile)
+        delta = float(summary["delta_vs_day1"])
+        delta_str = f"{delta:+.1f}" if summary["total_sessions"] > 0 else "0.0"
+        delta_col = ACCENT if delta >= 0 else DANGER
+        kpis = [
+            ("Días Activos / Rondas", f"{summary['active_days']} días · {summary['total_sessions']} rondas", TEXT),
+            ("Hoy vs Día 1 (Score)", f"{summary['latest_day_avg']:.1f} vs {summary['first_day_avg']:.1f} ({delta_str})", delta_col),
+            ("Mejor / Precisión Media", f"{summary['best_score']:.1f} · {summary['avg_accuracy']:.1f}%", BLUE),
+            ("Overshoot vs Undershoot", f"{summary['avg_overshoot_pct']:.0f}% ov · {summary['avg_undershoot_pct']:.0f}% un", WARN),
+        ]
+        kx = 30
+        for k_lbl, k_val, k_col in kpis:
+            vp.draw_rect(CARD, (kx, 120, 294, 64), border_radius=10)
+            vp.draw_rect(BORDER, (kx, 120, 294, 64), width=1, border_radius=10)
+            vp.blit(self.font_sm.render(k_lbl, True, MUTED), (kx + 14, 128))
+            vp.blit(self.font_h2.render(k_val, True, k_col), (kx + 14, 150))
+            kx += 309
 
         sessions = self.profile.sessions
-        vp.draw_rect(CARD, (30, 122, 1220, 246), border_radius=12)
-        vp.draw_rect(BORDER, (30, 122, 1220, 246), width=1, border_radius=12)
+        vp.draw_rect(CARD, (30, 196, 1220, 196), border_radius=12)
+        vp.draw_rect(BORDER, (30, 196, 1220, 196), width=1, border_radius=12)
 
-        vp.blit(self.font_h2.render("Evolución de Score (últimas 25 sesiones)", True, TEXT), (52, 136))
+        vp.blit(self.font_h2.render("Evolución de Score (últimas 25 sesiones)", True, TEXT), (52, 206))
 
         if len(sessions) < 2:
             vp.blit(
                 self.font_body.render("Completa al menos 2 rondas de entrenamiento o calibración para ver tu gráfica de progreso.", True, MUTED),
-                (52, 224),
+                (52, 284),
             )
         else:
             recent = sessions[-25:]
-            ox, oy, pw, ph = 88, 178, 1120, 164
+            ox, oy, pw, ph = 88, 240, 1120, 134
             for v in (0, 25, 50, 75, 100):
                 py = oy + ph - (v / 100.0) * ph
                 vp.draw_line((32, 40, 56), (ox, py), (ox + pw, py), 1)
@@ -1333,17 +1424,17 @@ class AimSenseApp:
             for p in pts:
                 vp.draw_circle(BLUE, p, 4)
 
-        vp.draw_rect(CARD, (30, 384, 1220, 294), border_radius=12)
-        vp.draw_rect(BORDER, (30, 384, 1220, 294), width=1, border_radius=12)
-        vp.blit(self.font_h2.render("Historial Reciente", True, TEXT), (52, 400))
+        vp.draw_rect(CARD, (30, 404, 1220, 274), border_radius=12)
+        vp.draw_rect(BORDER, (30, 404, 1220, 274), width=1, border_radius=12)
+        vp.blit(self.font_h2.render("Historial Reciente", True, TEXT), (52, 418))
 
         headers = ["Fecha", "Escenario", "cm/360", "Score", "Precisión", "HS%", "TTK", "Overshoot", "Undershoot"]
         xs = [52, 220, 415, 510, 600, 705, 795, 910, 1050]
         for h_txt, x in zip(headers, xs):
-            vp.blit(self.font_sm.render(h_txt, True, MUTED), (x, 434))
-        vp.draw_line(BORDER, (52, 456), (1228, 456), 1)
+            vp.blit(self.font_sm.render(h_txt, True, MUTED), (x, 450))
+        vp.draw_line(BORDER, (52, 472), (1228, 472), 1)
 
-        ry = 468
+        ry = 482
         for s in reversed(sessions[-6:]):
             scen_name = SCENARIOS.get(s.get("scenario_id", ""), SCENARIOS["micro_flick"]).name
             vals = [
@@ -1361,6 +1452,7 @@ class AimSenseApp:
                 col = ACCENT if v == vals[3] else TEXT
                 vp.blit(self.font_sm.render(v, True, col), (x, ry))
             ry += 30
+        return actions
 
     def _draw_settings_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
@@ -1496,16 +1588,31 @@ class AimSenseApp:
                 actions.append((f"inc_{attr}", inc))
 
         dot_b = Button(
-            pygame.Rect(972, 360, 254, 34),
-            f"Punto central: {'SI' if self.profile.crosshair_dot else 'NO'}",
+            pygame.Rect(972, 360, 122, 34),
+            f"Punto: {'SI' if self.profile.crosshair_dot else 'NO'}",
             bg=ACCENT_DARK if self.profile.crosshair_dot else CARD_ALT,
         )
+        snd_b = Button(
+            pygame.Rect(1102, 360, 124, 34),
+            f"Sonido: {'ON' if self.profile.sound_enabled else 'OFF'}",
+            bg=ACCENT_DARK if self.profile.sound_enabled else CARD_ALT,
+            border=ACCENT if self.profile.sound_enabled else BORDER,
+        )
         dot_b.draw(vp, self.font_sm, dot_b.hit(lpos))
+        snd_b.draw(vp, self.font_sm, snd_b.hit(lpos))
         if dot_b.hit(lpos):
             def toggle_dot() -> None:
                 self.profile.crosshair_dot = not self.profile.crosshair_dot
                 save_profile(self.profile)
             actions.append(("toggle_dot", toggle_dot))
+        if snd_b.hit(lpos):
+            def toggle_sound() -> None:
+                self.profile.sound_enabled = not self.profile.sound_enabled
+                self.sound.enabled = self.profile.sound_enabled
+                save_profile(self.profile)
+                if self.sound.enabled:
+                    self.sound.play("hit")
+            actions.append(("toggle_sound", toggle_sound))
 
         vp.draw_line(BORDER, (668, 482), (1226, 482), 1)
         cur_w, cur_h = self.screen.get_size()
@@ -1570,7 +1677,7 @@ class AimSenseApp:
             elif self.tab == "converter":
                 click_actions = self._draw_converter_tab(lpos)
             elif self.tab == "analytics":
-                self._draw_analytics_tab()
+                click_actions = self._draw_analytics_tab(lpos)
             elif self.tab == "settings":
                 click_actions = self._draw_settings_tab(lpos)
 
