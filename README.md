@@ -25,7 +25,13 @@ Herramienta de escritorio 100% local, gratuita y sin suscripciones diseñada par
    - Historial local persistente en `data/profile.json`.
    - Personalización completa de mira (crosshair): color, largo, gap, grosor y punto central.
 
-## Instalación rápida (primera vez)
+## Descarga rápida para probar (sin instalar Python)
+
+1. Entra a la sección **Releases** (a la derecha en GitHub) y descarga **`AimSense-AI.exe`**.
+2. Haz doble clic en `AimSense-AI.exe` (si Windows muestra SmartScreen por ser una app personal sin firma, pulsa **Más información → Ejecutar de todas formas**).
+3. El programa guardará tu perfil e historial en una carpeta `data/` junto al `.exe`.
+
+## Instalación rápida desde código fuente (opcional)
 
 1. Instala **Python 3.10+** (marcando **"Add python.exe to PATH"** en el instalador).
 2. Haz doble clic en `setup_amigos.bat` (crea el entorno virtual `.venv` e instala las dependencias automáticamente).
