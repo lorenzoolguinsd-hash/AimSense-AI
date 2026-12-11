@@ -1,10 +1,10 @@
-"""AimSense Lab Desktop Application (Pygame UI with native-resolution responsive layout)."""
+"""AimSense Lab Desktop Application (Tactical Performance Lab UI on Pygame-CE)."""
 
 from __future__ import annotations
 
 import ctypes
 import os
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Tuple
 import pygame
 
 from aimsense.audio import SoundEngine
@@ -38,11 +38,43 @@ from aimsense.storage import (
 )
 from aimsense.telemetry import RoundMetrics
 from aimsense.trainer_session import run_fps_round
+from aimsense.ui_kit import (
+    ACCENT,
+    ACCENT_DARK,
+    BG,
+    BG_SEC,
+    BLUE,
+    BLUE_DARK,
+    BORDER,
+    BORDER_SUBTLE,
+    CARD,
+    CARD_ALT,
+    CARD_ELEV,
+    DANGER,
+    DISABLED,
+    GRID_LINE,
+    INPUT_BG,
+    LOGICAL_H,
+    LOGICAL_W,
+    MINT,
+    MUTED,
+    TEXT,
+    WARN,
+    Button,
+    NumericInput,
+    UIViewport,
+    draw_badge,
+    draw_card,
+    draw_fallback_logo,
+    draw_progress_bar,
+    draw_scenario_icon,
+    draw_section_header,
+    draw_tooltip,
+    draw_wrapped_text,
+    load_brand_logo,
+)
 from aimsense.weapons import DIFFICULTIES, MECHANICS_MODES, WEAPONS
 
-
-LOGICAL_W = 1280
-LOGICAL_H = 720
 
 RESOLUTIONS: List[Tuple[str, str]] = [
     ("auto", "Auto (Nativa)"),
@@ -52,237 +84,6 @@ RESOLUTIONS: List[Tuple[str, str]] = [
     ("1920x1080", "1920x1080"),
     ("2560x1440", "2560x1440"),
 ]
-
-# Theme palette
-BG = (14, 18, 26)
-CARD = (22, 28, 40)
-CARD_ALT = (28, 36, 52)
-BORDER = (46, 58, 82)
-TEXT = (238, 244, 255)
-MUTED = (146, 162, 190)
-ACCENT = (0, 230, 170)
-ACCENT_DARK = (0, 145, 108)
-WARN = (255, 190, 75)
-DANGER = (255, 88, 118)
-BLUE = (80, 175, 255)
-
-
-class UIViewport:
-    """Maps a 1280x720 logical UI grid to crisp native window/fullscreen pixels."""
-
-    def __init__(self, surface: pygame.Surface) -> None:
-        self.surface = surface
-        self.win_w = LOGICAL_W
-        self.win_h = LOGICAL_H
-        self.scale = 1.0
-        self.ox = 0
-        self.oy = 0
-        self.configure(surface)
-
-    def configure(self, surface: pygame.Surface) -> None:
-        self.surface = surface
-        self.win_w, self.win_h = surface.get_size()
-        self.scale = min(self.win_w / float(LOGICAL_W), self.win_h / float(LOGICAL_H))
-        used_w = int(round(LOGICAL_W * self.scale))
-        used_h = int(round(LOGICAL_H * self.scale))
-        self.ox = (self.win_w - used_w) // 2
-        self.oy = (self.win_h - used_h) // 2
-
-    def s(self, val: float) -> int:
-        return max(1, int(round(val * self.scale)))
-
-    def sx(self, x: float) -> int:
-        return self.ox + int(round(x * self.scale))
-
-    def sy(self, y: float) -> int:
-        return self.oy + int(round(y * self.scale))
-
-    def pt(self, x: float, y: float) -> Tuple[int, int]:
-        return (self.sx(x), self.sy(y))
-
-    def rect(self, x: float, y: float, w: float, h: float) -> pygame.Rect:
-        return pygame.Rect(self.sx(x), self.sy(y), self.s(w), self.s(h))
-
-    def r(self, r: pygame.Rect) -> pygame.Rect:
-        return self.rect(r.x, r.y, r.w, r.h)
-
-    def tw(self, surf: pygame.Surface) -> float:
-        """Return width of a native-rendered text surface in logical units."""
-        return surf.get_width() / max(1e-5, self.scale)
-
-    def to_logical(self, pos: Tuple[int, int]) -> Tuple[int, int]:
-        lx = int(round((pos[0] - self.ox) / max(1e-5, self.scale)))
-        ly = int(round((pos[1] - self.oy) / max(1e-5, self.scale)))
-        return (lx, ly)
-
-    def draw_rect(
-        self,
-        color: Tuple[int, int, int],
-        r: pygame.Rect | Tuple[float, float, float, float],
-        width: int = 0,
-        border_radius: int = 0,
-    ) -> None:
-        sr = self.r(r) if isinstance(r, pygame.Rect) else self.rect(*r)
-        br = int(round(border_radius * self.scale)) if border_radius > 0 else 0
-        w = max(1, int(round(width * self.scale))) if width > 0 else 0
-        pygame.draw.rect(self.surface, color, sr, width=w, border_radius=br)
-
-    def draw_line(
-        self,
-        color: Tuple[int, int, int],
-        p1: Tuple[float, float],
-        p2: Tuple[float, float],
-        width: int = 1,
-    ) -> None:
-        pygame.draw.line(
-            self.surface,
-            color,
-            self.pt(p1[0], p1[1]),
-            self.pt(p2[0], p2[1]),
-            max(1, int(round(width * self.scale))),
-        )
-
-    def draw_circle(
-        self,
-        color: Tuple[int, int, int],
-        center: Tuple[float, float],
-        radius: float,
-        width: int = 0,
-    ) -> None:
-        pygame.draw.circle(
-            self.surface,
-            color,
-            self.pt(center[0], center[1]),
-            max(1, int(round(radius * self.scale))),
-            width,
-        )
-
-    def draw_lines(
-        self,
-        color: Tuple[int, int, int],
-        closed: bool,
-        points: Sequence[Tuple[float, float]],
-        width: int = 1,
-    ) -> None:
-        pts = [self.pt(p[0], p[1]) for p in points]
-        if len(pts) >= 2:
-            pygame.draw.lines(
-                self.surface,
-                color,
-                closed,
-                pts,
-                max(1, int(round(width * self.scale))),
-            )
-
-    def blit(self, surf: pygame.Surface, pos: Tuple[float, float]) -> None:
-        self.surface.blit(surf, self.pt(pos[0], pos[1]))
-
-
-class Button:
-    def __init__(
-        self,
-        rect: pygame.Rect,
-        label: str,
-        bg: Tuple[int, int, int] = CARD_ALT,
-        fg: Tuple[int, int, int] = TEXT,
-        border: Tuple[int, int, int] = BORDER,
-    ) -> None:
-        self.rect = rect
-        self.label = label
-        self.bg = bg
-        self.fg = fg
-        self.border = border
-
-    def draw(self, vp: UIViewport, font: pygame.font.Font, hover: bool = False) -> None:
-        col = tuple(min(255, c + 16) for c in self.bg) if hover else self.bg
-        sr = vp.r(self.rect)
-        br = max(2, int(round(8 * vp.scale)))
-        pygame.draw.rect(vp.surface, col, sr, border_radius=br)
-        pygame.draw.rect(vp.surface, ACCENT if hover else self.border, sr, 1, border_radius=br)
-        lbl = font.render(self.label, True, self.fg)
-        vp.surface.blit(
-            lbl,
-            (
-                sr.centerx - lbl.get_width() // 2,
-                sr.centery - lbl.get_height() // 2,
-            ),
-        )
-
-    def hit(self, logical_pos: Tuple[int, int]) -> bool:
-        return self.rect.collidepoint(logical_pos)
-
-
-class NumericInput:
-    def __init__(self, rect: pygame.Rect, value: str, label: str = "") -> None:
-        self.rect = rect
-        self.text = value
-        self.label = label
-        self.active = False
-
-    def draw(self, vp: UIViewport, font: pygame.font.Font, font_sm: pygame.font.Font) -> None:
-        sr = vp.r(self.rect)
-        if self.label:
-            lb = font_sm.render(self.label, True, MUTED)
-            vp.surface.blit(lb, (sr.x, sr.y - vp.s(20)))
-        br = max(2, int(round(6 * vp.scale)))
-        pygame.draw.rect(vp.surface, (18, 23, 33), sr, border_radius=br)
-        b_col = ACCENT if self.active else BORDER
-        pygame.draw.rect(vp.surface, b_col, sr, 2 if self.active else 1, border_radius=br)
-        txt = font.render(self.text + ("|" if self.active else ""), True, TEXT)
-        vp.surface.blit(txt, (sr.x + vp.s(10), sr.centery - txt.get_height() // 2))
-
-    def handle_key(self, ev: pygame.event.Event) -> Optional[float]:
-        if not self.active:
-            return None
-        if ev.key == pygame.K_RETURN or ev.key == pygame.K_KP_ENTER:
-            self.active = False
-            return self.parse()
-        if ev.key == pygame.K_BACKSPACE:
-            self.text = self.text[:-1]
-        elif ev.unicode in "0123456789.,":
-            ch = "." if ev.unicode == "," else ev.unicode
-            if ch == "." and "." in self.text:
-                return None
-            if len(self.text) < 10:
-                self.text += ch
-        return None
-
-    def parse(self) -> Optional[float]:
-        try:
-            v = float(self.text.replace(",", "."))
-            return v if v > 0 else None
-        except ValueError:
-            return None
-
-
-def draw_wrapped_text(
-    vp: UIViewport,
-    text: str,
-    x: float,
-    y: float,
-    max_w: float,
-    font: pygame.font.Font,
-    color: Tuple[int, int, int] = TEXT,
-    line_gap: float = 4.0,
-) -> float:
-    words = text.split(" ")
-    line = ""
-    cy = y
-    max_px = max_w * vp.scale
-    line_h_logical = font.get_height() / max(1e-5, vp.scale)
-    for w in words:
-        cand = f"{line} {w}".strip()
-        if font.size(cand)[0] <= max_px:
-            line = cand
-        else:
-            if line:
-                vp.blit(font.render(line, True, color), (x, cy))
-                cy += line_h_logical + line_gap
-            line = w
-    if line:
-        vp.blit(font.render(line, True, color), (x, cy))
-        cy += line_h_logical + line_gap
-    return cy
 
 
 class AimSenseApp:
@@ -297,6 +98,16 @@ class AimSenseApp:
 
         pygame.init()
         pygame.display.set_caption("AimSense Lab — Calibración Bayesiana & Entrenamiento Progresivo")
+        icon_surf = load_brand_logo("logo_badge_64.png")
+        if icon_surf is not None:
+            try:
+                pygame.display.set_icon(icon_surf)
+            except Exception:
+                pass
+        self._logo_raw: Optional[pygame.Surface] = load_brand_logo("logo_header.png")
+        self._logo_scaled: Optional[pygame.Surface] = None
+        self._logo_scaled_px: int = 0
+
         self.width, self.height = LOGICAL_W, LOGICAL_H
         self.profile: UserProfile = load_profile()
         self.screen = pygame.display.set_mode((LOGICAL_W, LOGICAL_H))
@@ -307,6 +118,8 @@ class AimSenseApp:
 
         self.tab: str = "ai"  # ai | train | converter | analytics | settings
         self.status_msg: str = ""
+        self._lmb_down: bool = False
+        self._pending_tooltip: Optional[Tuple[str, Tuple[int, int]]] = None
 
         init_cat = get_game(self.profile.game_id).category
         init_scen = "pure_track" if init_cat == "tracking_br" else "micro_flick"
@@ -318,81 +131,86 @@ class AimSenseApp:
         self.last_round_metrics: Optional[RoundMetrics] = None
         self.last_calibration: Optional[CalibrationResult] = None
 
-        # Converter state
+        # Converter inputs
         self.conv_from_game: str = self.profile.game_id
         self.conv_to_game: str = "cs2" if self.profile.game_id != "cs2" else "valorant"
         self.conv_sens_in = NumericInput(
-            pygame.Rect(56, 212, 180, 36),
+            pygame.Rect(54, 210, 240, 38),
             format_sens_raw(self.profile.current_game_sens, self.profile.game_id),
             "Sensibilidad origen",
         )
         self.conv_dpi_from_in = NumericInput(
-            pygame.Rect(262, 212, 150, 36),
+            pygame.Rect(314, 210, 266, 38),
             str(int(self.profile.dpi)),
             "DPI origen",
         )
         self.conv_dpi_to_in = NumericInput(
-            pygame.Rect(668, 212, 150, 36),
+            pygame.Rect(699, 210, 240, 38),
             str(int(self.profile.dpi)),
             "DPI destino",
         )
 
-        # Settings & quick AI-tab inputs
+        # Settings inputs
         self.set_dpi_in = NumericInput(
-            pygame.Rect(56, 198, 140, 36), str(int(self.profile.dpi)), "DPI del Mouse"
+            pygame.Rect(54, 186, 136, 36), str(int(self.profile.dpi)), "DPI del Mouse"
         )
         self.set_sens_in = NumericInput(
-            pygame.Rect(212, 198, 175, 36),
+            pygame.Rect(206, 186, 186, 36),
             format_sens_raw(self.profile.current_game_sens, self.profile.game_id),
             f"Eje X ({get_game(self.profile.game_id).name})",
         )
         self.set_y_in = NumericInput(
-            pygame.Rect(404, 198, 175, 36),
+            pygame.Rect(408, 186, 192, 36),
             format_sens_raw(self.profile.current_y_sens, self.profile.game_id),
             "Eje Y (%)",
         )
         self.set_ads_in = NumericInput(
-            pygame.Rect(56, 266, 185, 36),
+            pygame.Rect(54, 250, 265, 36),
             f"{self.profile.ads_multiplier_pct:.1f}",
             "Sens. de objetivo (%)",
         )
         self.set_scope_in = NumericInput(
-            pygame.Rect(262, 266, 185, 36),
+            pygame.Rect(335, 250, 265, 36),
             f"{self.profile.scope_multiplier_pct:.1f}",
             "Sens. de la mira (%)",
         )
 
+        # AI calibration inline inputs
         self.ai_dpi_in = NumericInput(
-            pygame.Rect(668, 254, 110, 34), str(int(self.profile.dpi)), "DPI"
+            pygame.Rect(680, 256, 114, 34), str(int(self.profile.dpi)), "DPI"
         )
         self.ai_x_in = NumericInput(
-            pygame.Rect(796, 254, 195, 34),
+            pygame.Rect(810, 256, 194, 34),
             format_sens_raw(self.profile.current_game_sens, self.profile.game_id),
             "Sens. eje X",
         )
         self.ai_y_in = NumericInput(
-            pygame.Rect(1010, 254, 195, 34),
+            pygame.Rect(1020, 256, 194, 34),
             format_sens_raw(self.profile.current_y_sens, self.profile.game_id),
             "Sens. eje Y (%)",
         )
         self.ai_ads_in = NumericInput(
-            pygame.Rect(668, 318, 185, 34),
+            pygame.Rect(680, 320, 174, 34),
             f"{self.profile.ads_multiplier_pct:.1f}",
             "Sens. objetivo (%)",
         )
         self.ai_scope_in = NumericInput(
-            pygame.Rect(872, 318, 185, 34),
+            pygame.Rect(870, 320, 174, 34),
             f"{self.profile.scope_multiplier_pct:.1f}",
             "Sens. de la mira (%)",
         )
 
     def _rebuild_fonts(self) -> None:
         sc = self.vp.scale
-        self.font_h1 = pygame.font.SysFont("Segoe UI", max(16, int(round(26 * sc))), bold=True)
-        self.font_h2 = pygame.font.SysFont("Segoe UI", max(14, int(round(19 * sc))), bold=True)
-        self.font_body = pygame.font.SysFont("Segoe UI", max(12, int(round(15 * sc))))
-        self.font_sm = pygame.font.SysFont("Segoe UI", max(11, int(round(13 * sc))))
-        self.font_mono = pygame.font.SysFont("Consolas", max(12, int(round(15 * sc))), bold=True)
+        self.font_hero = pygame.font.SysFont("Segoe UI", max(18, int(round(28 * sc))), bold=True)
+        self.font_h1 = pygame.font.SysFont("Segoe UI", max(16, int(round(24 * sc))), bold=True)
+        self.font_h2 = pygame.font.SysFont("Segoe UI", max(14, int(round(18 * sc))), bold=True)
+        self.font_card = pygame.font.SysFont("Segoe UI", max(13, int(round(15 * sc))), bold=True)
+        self.font_body = pygame.font.SysFont("Segoe UI", max(11, int(round(14 * sc))))
+        self.font_sm = pygame.font.SysFont("Segoe UI", max(10, int(round(12 * sc))))
+        self.font_xs = pygame.font.SysFont("Segoe UI", max(9, int(round(11 * sc))))
+        self.font_mono = pygame.font.SysFont("Consolas", max(11, int(round(14 * sc))), bold=True)
+        self.font_mono_lg = pygame.font.SysFont("Consolas", max(16, int(round(24 * sc))), bold=True)
 
     @staticmethod
     def _desktop_size() -> Tuple[int, int]:
@@ -440,12 +258,12 @@ class AimSenseApp:
             else:
                 tw = LOGICAL_W if desk_w >= LOGICAL_W else desk_w
                 th = LOGICAL_H if desk_h >= LOGICAL_H else desk_h
-            # Fit inside desktop when windowed
             if tw > desk_w or th > desk_h:
                 tw, th = min(tw, desk_w), min(th, desk_h)
             self.screen = pygame.display.set_mode((tw, th))
 
         self.vp.configure(self.screen)
+        self._logo_scaled = None
         self._rebuild_fonts()
 
     def _toggle_fullscreen(self) -> None:
@@ -535,18 +353,33 @@ class AimSenseApp:
         if spec.is_continuous_track:
             self.selected_weapon = "none"
 
+    def _draw_logo(self, x: float, y: float, size: float) -> None:
+        vp = self.vp
+        px = vp.s(size)
+        if self._logo_raw is not None:
+            if self._logo_scaled is None or self._logo_scaled_px != px:
+                self._logo_scaled = pygame.transform.smoothscale(self._logo_raw, (px, px))
+                self._logo_scaled_px = px
+            vp.blit(self._logo_scaled, (x, y))
+        else:
+            draw_fallback_logo(vp, x, y, size)
+
     def _draw_header(self, lpos: Tuple[int, int]) -> List[Tuple[str, Button]]:
         vp = self.vp
-        # Full-bleed header strip across entire native screen width
         hh = vp.sy(64)
-        pygame.draw.rect(self.screen, (18, 23, 34), (0, 0, vp.win_w, hh))
+        pygame.draw.rect(self.screen, BG_SEC, (0, 0, vp.win_w, hh))
         pygame.draw.line(self.screen, BORDER, (0, hh), (vp.win_w, hh), 1)
 
-        brand = self.font_h1.render("AimSense", True, TEXT)
-        ai_tag = self.font_h1.render("LAB", True, ACCENT)
-        vp.blit(brand, (20, 14))
-        vp.blit(ai_tag, (20 + vp.tw(brand) + 5, 14))
+        # Brand mark + title
+        self._draw_logo(22, 13, 38)
+        brand = self.font_h2.render("AimSense", True, TEXT)
+        ai_tag = self.font_h2.render("LAB", True, ACCENT)
+        vp.blit(brand, (68, 13))
+        vp.blit(ai_tag, (68 + vp.tw(brand) + 5, 13))
+        sub_lbl = self.font_xs.render("TACTICAL PERFORMANCE LAB", True, MUTED)
+        vp.blit(sub_lbl, (68, 36))
 
+        # Five main navigation tabs with bottom indicator bar on active tab
         tabs = [
             ("ai", "Calibración"),
             ("train", "Entrenamiento"),
@@ -555,53 +388,70 @@ class AimSenseApp:
             ("settings", "Ajustes"),
         ]
         buttons: List[Tuple[str, Button]] = []
-        tx = 224
+        tx = 258
         for tid, label in tabs:
             active = self.tab == tid
             btn = Button(
-                pygame.Rect(tx, 14, 114, 36),
+                pygame.Rect(tx, 14, 112, 36),
                 label,
-                bg=ACCENT_DARK if active else CARD,
-                fg=(255, 255, 255) if active else MUTED,
-                border=ACCENT if active else BORDER,
+                bg=CARD if active else BG_SEC,
+                fg=TEXT if active else MUTED,
+                border=BORDER if active else BORDER_SUBTLE,
+                radius=7,
+                accent_bar=ACCENT if active else None,
             )
-            btn.draw(vp, self.font_sm, hover=btn.hit(lpos))
+            hovered = btn.hit(lpos)
+            btn.draw(vp, self.font_sm, hover=hovered, pressed=hovered and self._lmb_down)
             buttons.append((tid, btn))
-            tx += 120
+            tx += 118
 
+        # Compact fullscreen toggle
         fs_btn = Button(
-            pygame.Rect(tx + 6, 14, 78, 36),
+            pygame.Rect(tx + 8, 15, 76, 34),
             "Ventana" if self.profile.fullscreen else "Full F11",
-            bg=CARD_ALT,
-            fg=BLUE,
+            bg=BLUE_DARK if self.profile.fullscreen else CARD,
+            fg=BLUE if self.profile.fullscreen else MUTED,
             border=BLUE if self.profile.fullscreen else BORDER,
+            radius=7,
         )
-        fs_btn.draw(vp, self.font_sm, hover=fs_btn.hit(lpos))
+        fs_hov = fs_btn.hit(lpos)
+        fs_btn.draw(vp, self.font_xs, hover=fs_hov, pressed=fs_hov and self._lmb_down)
         buttons.append(("__fullscreen__", fs_btn))
 
+        # Telemetry status pill (game, sens, DPI, cm/360)
         gspec = get_game(self.profile.game_id)
         sens_str = format_sens(self.profile.current_game_sens, self.profile.game_id)
-        badge_txt = f"{gspec.name}: {sens_str} | {int(self.profile.dpi)} DPI | {self.profile.cm_per_360:.1f} cm/360"
-        b_surf = self.font_sm.render(badge_txt, True, ACCENT)
-        bw = vp.tw(b_surf) + 22
-        bx = LOGICAL_W - bw - 18
+        badge_txt = f"{gspec.name} · {sens_str} · {int(self.profile.dpi)} DPI · {self.profile.cm_per_360:.1f} cm"
+        b_surf = self.font_xs.render(badge_txt, True, TEXT)
+        bw = vp.tw(b_surf) + 34
+        bx = LOGICAL_W - bw - 20
         vp.draw_rect(CARD, (bx, 16, bw, 32), border_radius=16)
-        vp.draw_rect((28, 95, 78), (bx, 16, bw, 32), width=1, border_radius=16)
-        vp.blit(b_surf, (bx + 11, 23))
+        vp.draw_rect(BORDER, (bx, 16, bw, 32), width=1, border_radius=16)
+        vp.draw_circle(ACCENT, (bx + 14, 32), 4.0)
+        vp.blit(b_surf, (bx + 24, 24))
         return buttons
 
-    def _draw_gp_curve(self, rect: pygame.Rect, res: CalibrationResult) -> None:
+    def _draw_gp_curve(
+        self,
+        rect: pygame.Rect,
+        res: CalibrationResult,
+        lpos: Tuple[int, int] = (-1, -1),
+    ) -> None:
         vp = self.vp
-        vp.draw_rect((16, 20, 29), rect, border_radius=8)
-        vp.draw_rect(BORDER, rect, width=1, border_radius=8)
+        draw_card(vp, rect, accent_top=BLUE)
 
-        pad_l, pad_r, pad_t, pad_b = 52, 24, 34, 38
+        pad_l, pad_r, pad_t, pad_b = 54, 24, 46, 42
         pw = rect.w - pad_l - pad_r
         ph = rect.h - pad_t - pad_b
         ox, oy = rect.x + pad_l, rect.y + pad_t
 
-        title = self.font_h2.render("Curva Bayesiana: Rendimiento vs Sensibilidad (cm/360)", True, TEXT)
-        vp.blit(title, (rect.x + 16, rect.y + 8))
+        title = self.font_card.render("Curva Bayesiana · Rendimiento Esperado vs cm/360", True, TEXT)
+        vp.blit(title, (rect.x + 18, rect.y + 13))
+        draw_badge(vp, rect.right - 122, rect.y + 10, "GP MODEL", self.font_xs, fg=BLUE, bg=BLUE_DARK, border=BLUE)
+
+        # Recessed plot canvas
+        vp.draw_rect(BG, (ox, oy, pw, ph), border_radius=6)
+        vp.draw_rect(BORDER_SUBTLE, (ox, oy, pw, ph), width=1, border_radius=6)
 
         cms = res.curve_cm
         means = res.curve_mean
@@ -620,22 +470,22 @@ class AimSenseApp:
         for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
             yv = low_y + frac * (high_y - low_y)
             _, py = to_logical_pt(min_cm, yv)
-            vp.draw_line((30, 38, 54), (ox, py), (ox + pw, py), 1)
-            lbl = self.font_sm.render(f"{yv:.0f}", True, MUTED)
-            vp.blit(lbl, (ox - vp.tw(lbl) - 8, py - 8))
+            vp.draw_line(GRID_LINE, (ox, py), (ox + pw, py), 1)
+            lbl = self.font_xs.render(f"{yv:.0f}", True, MUTED)
+            vp.blit(lbl, (ox - vp.tw(lbl) - 8, py - 7))
 
         for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
             xv = min_cm + frac * (max_cm - min_cm)
             px, _ = to_logical_pt(xv, low_y)
-            vp.draw_line((30, 38, 54), (px, oy), (px, oy + ph), 1)
-            lbl = self.font_sm.render(f"{xv:.0f} cm", True, MUTED)
-            vp.blit(lbl, (px - vp.tw(lbl) / 2.0, oy + ph + 8))
+            vp.draw_line(GRID_LINE, (px, oy), (px, oy + ph), 1)
+            lbl = self.font_xs.render(f"{xv:.0f} cm", True, MUTED)
+            vp.blit(lbl, (px - vp.tw(lbl) / 2.0, oy + ph + 9))
 
         upper_pts = [vp.pt(*to_logical_pt(c, min(high_y, m + s))) for c, m, s in zip(cms, means, stds)]
         lower_pts = [vp.pt(*to_logical_pt(c, max(low_y, m - s))) for c, m, s in reversed(list(zip(cms, means, stds)))]
         band_surf = pygame.Surface((vp.win_w, vp.win_h), pygame.SRCALPHA)
         if len(upper_pts) >= 2:
-            pygame.draw.polygon(band_surf, (0, 230, 170, 40), upper_pts + lower_pts)
+            pygame.draw.polygon(band_surf, (0, 200, 150, 38), upper_pts + lower_pts)
             self.screen.blit(band_surf, (0, 0))
 
         mean_pts = [to_logical_pt(c, m) for c, m in zip(cms, means)]
@@ -643,17 +493,26 @@ class AimSenseApp:
 
         bx, _ = to_logical_pt(res.baseline_cm_360, low_y)
         vp.draw_line(WARN, (bx, oy), (bx, oy + ph), 1)
-        vp.blit(self.font_sm.render("Base", True, WARN), (bx + 4, oy + 4))
+        vp.blit(self.font_xs.render("Base", True, WARN), (bx + 5, oy + 6))
 
         ox_opt, oy_opt = to_logical_pt(res.optimal_cm_360, res.predicted_peak_score)
-        vp.draw_line((255, 255, 255), (ox_opt, oy), (ox_opt, oy + ph), 2)
-        vp.draw_circle((255, 255, 255), (ox_opt, oy_opt), 7)
+        vp.draw_line(TEXT, (ox_opt, oy), (ox_opt, oy + ph), 2)
+        vp.draw_circle(TEXT, (ox_opt, oy_opt), 7)
         vp.draw_circle(ACCENT, (ox_opt, oy_opt), 5)
+        opt_lbl = self.font_xs.render(f"Óptimo {res.optimal_cm_360:.1f} cm", True, MINT)
+        opt_tx = min(ox + pw - vp.tw(opt_lbl) - 6, ox_opt + 8)
+        vp.blit(opt_lbl, (opt_tx, oy + 6))
 
-        for obs in res.observations:
+        for idx, obs in enumerate(res.observations, start=1):
             px, py = to_logical_pt(obs.cm_per_360, obs.score)
-            vp.draw_circle(BLUE, (px, py), 5)
-            vp.draw_circle(TEXT, (px, py), 5, 1)
+            hov = (lpos[0] - px) ** 2 + (lpos[1] - py) ** 2 <= 90
+            vp.draw_circle(MINT if hov else BLUE, (px, py), 6 if hov else 4.5)
+            vp.draw_circle(TEXT, (px, py), 6 if hov else 4.5, 1)
+            if hov:
+                self._pending_tooltip = (
+                    f"Ronda {idx}: {obs.cm_per_360:.1f} cm/360 · Score {obs.score:.1f}",
+                    (int(px), int(py)),
+                )
 
     def _run_ai_calibration_flow(self, progressive: bool = False) -> None:
         """Execute either the 5-stage Progressive Program or Fast Pure-Hand Bayesian Calibration."""
@@ -736,15 +595,17 @@ class AimSenseApp:
             while waiting:
                 lpos = self.vp.to_logical(pygame.mouse.get_pos())
                 cont_btn = Button(
-                    pygame.Rect(LOGICAL_W // 2 - 150, 550, 300, 44),
+                    pygame.Rect(LOGICAL_W // 2 - 160, 560, 320, 46),
                     "Siguiente Ronda (ESPACIO)",
                     bg=ACCENT_DARK,
                     border=ACCENT,
+                    accent_bar=MINT,
                 )
                 abort_btn = Button(
-                    pygame.Rect(LOGICAL_W // 2 - 150, 606, 300, 36),
+                    pygame.Rect(LOGICAL_W // 2 - 160, 616, 320, 36),
                     "Cancelar calibración (ESC)",
                     bg=CARD,
+                    fg=MUTED,
                 )
                 for ev in pygame.event.get():
                     if ev.type == pygame.QUIT:
@@ -764,38 +625,57 @@ class AimSenseApp:
                             return
 
                 self.screen.fill(BG)
-                cx, cy_c, cw, ch = LOGICAL_W // 2 - 360, 90, 720, 430
-                self.vp.draw_rect(CARD, (cx, cy_c, cw, ch), border_radius=12)
-                self.vp.draw_rect(BORDER, (cx, cy_c, cw, ch), width=1, border_radius=12)
+                cx, cy_c, cw, ch = LOGICAL_W // 2 - 380, 74, 760, 462
+                draw_card(self.vp, (cx, cy_c, cw, ch), elevated=False, accent_top=ACCENT)
 
-                h = self.font_h1.render(
-                    f"Ronda {r_num}/{opt.total_rounds} completada — Score {obs.score:.1f}/100",
-                    True,
-                    ACCENT,
+                draw_badge(
+                    self.vp,
+                    cx + 28,
+                    cy_c + 22,
+                    f"ETAPA {r_num} / {opt.total_rounds}",
+                    self.font_xs,
+                    fg=ACCENT,
+                    bg=ACCENT_DARK,
+                    border=ACCENT,
                 )
-                self.vp.blit(h, (cx + 28, cy_c + 24))
+                h = self.font_h1.render(f"Ronda completada — Score {obs.score:.1f}/100", True, TEXT)
+                self.vp.blit(h, (cx + 150, cy_c + 18))
+                draw_progress_bar(
+                    self.vp,
+                    (cx + 28, cy_c + 56, cw - 56, 7),
+                    r_num / max(1, opt.total_rounds),
+                    fill_col=ACCENT,
+                )
 
-                stats = [
-                    f"Sensibilidad probada: {obs.cm_per_360:.1f} cm/360  ({format_sens(cm360_to_sens(obs.cm_per_360, self.profile.dpi, self.profile.game_id), self.profile.game_id)} en {game_spec.name})",
-                    f"Precisión: {obs.accuracy_pct:.1f}%   |   Headshots: {obs.headshot_pct:.1f}%",
-                    f"Tiempo a objetivo (TTK): {obs.avg_ttk_ms:.0f} ms   |   Reacción: {obs.avg_reaction_ms:.0f} ms",
-                    f"Overshoot: {obs.overshoot_rate*100:.0f}%   |   Undershoot: {obs.undershoot_rate*100:.0f}%",
-                    f"Eficiencia de trazo: {obs.path_efficiency*100:.0f}%   |   Jitter: {obs.jitter_index:.2f} rev/obj",
+                tested_sens = format_sens(
+                    cm360_to_sens(obs.cm_per_360, self.profile.dpi, self.profile.game_id),
+                    self.profile.game_id,
+                )
+                metrics_grid = [
+                    ("Sensibilidad probada", f"{obs.cm_per_360:.1f} cm/360 ({tested_sens})", ACCENT),
+                    ("Precisión / Headshots", f"{obs.accuracy_pct:.1f}%   ·   {obs.headshot_pct:.1f}% HS", TEXT),
+                    ("TTK / Reacción", f"{obs.avg_ttk_ms:.0f} ms   ·   {obs.avg_reaction_ms:.0f} ms", BLUE),
+                    ("Overshoot / Undershoot", f"{obs.overshoot_rate*100:.0f}% ov   ·   {obs.undershoot_rate*100:.0f}% un", WARN),
+                    ("Eficiencia / Jitter", f"{obs.path_efficiency*100:.0f}%   ·   {obs.jitter_index:.2f} rev/obj", TEXT),
                 ]
-                sy = cy_c + 78
-                for st in stats:
-                    self.vp.blit(self.font_body.render(st, True, TEXT), (cx + 28, sy))
-                    sy += 34
+                sy = cy_c + 80
+                for mk, mv, mc in metrics_grid:
+                    self.vp.draw_rect(BG_SEC, (cx + 28, sy, cw - 56, 36), border_radius=7)
+                    self.vp.blit(self.font_sm.render(mk, True, MUTED), (cx + 42, sy + 10))
+                    val_s = self.font_mono.render(mv, True, mc)
+                    self.vp.blit(val_s, (cx + cw - 42 - self.vp.tw(val_s), sy + 9))
+                    sy += 44
 
-                self.vp.draw_line(BORDER, (cx + 24, sy + 8), (cx + cw - 24, sy + 8), 1)
-                nxt_title = self.font_h2.render(
-                    f"Siguiente ajuste -> {next_cm:.1f} cm/360 ({next_sens} en {game_spec.name})",
+                self.vp.draw_rect(BG, (cx + 28, sy + 8, cw - 56, 118), border_radius=8)
+                self.vp.draw_rect(BORDER_SUBTLE, (cx + 28, sy + 8, cw - 56, 118), width=1, border_radius=8)
+                nxt_title = self.font_card.render(
+                    f"Siguiente ajuste Bayesiano -> {next_cm:.1f} cm/360 ({next_sens} en {game_spec.name})",
                     True,
                     WARN,
                 )
-                self.vp.blit(nxt_title, (cx + 28, sy + 24))
+                self.vp.blit(nxt_title, (cx + 44, sy + 20))
                 draw_wrapped_text(
-                    self.vp, next_reason, cx + 28, sy + 58, cw - 56, self.font_body, MUTED
+                    self.vp, next_reason, cx + 44, sy + 48, cw - 88, self.font_sm, MUTED
                 )
 
                 cont_btn.draw(self.vp, self.font_h2, cont_btn.hit(lpos))
@@ -820,140 +700,186 @@ class AimSenseApp:
         gspec = get_game(self.profile.game_id)
 
         if self.last_calibration is None:
-            for c in ((30, 78, 595, 600), (645, 78, 605, 600)):
-                vp.draw_rect(CARD, c, border_radius=12)
-                vp.draw_rect(BORDER, c, width=1, border_radius=12)
+            draw_card(vp, (30, 78, 595, 602), accent_top=ACCENT)
+            draw_card(vp, (645, 78, 605, 602))
 
-            vp.blit(self.font_h1.render("Programa Progresivo & Calibración", True, TEXT), (55, 96))
+            # Left card: Connected 5-stage progressive calibration pipeline
+            draw_badge(vp, 466, 94, "BAYESIANO GP", self.font_xs, fg=ACCENT, bg=ACCENT_DARK, border=ACCENT)
+            vp.blit(self.font_h1.render("Programa Progresivo", True, TEXT), (52, 92))
             draw_wrapped_text(
                 vp,
-                "Motor Bayesiano local que ajusta tu sensibilidad por etapas mientras escalas en complejidad real de disparo.",
-                55,
-                136,
-                545,
-                self.font_body,
+                "Ajuste adaptativo por etapas: mide tu biomecánica escalando de tracking puro a combate real.",
+                52,
+                126,
+                550,
+                self.font_sm,
                 MUTED,
             )
 
-            steps_info = [
-                ("Etapa 1 · Control Puro", "Tracking puro sin disparos: mide fluidez base y ajusta tu cm/360."),
-                ("Etapa 2 · Cadencia Anti-Spam", "Tiros semi-auto con bloqueo de cadencia para confirmar flicks X/Y."),
-                ("Etapa 3 · Control de Bloom", "Solo dispersión dinámica (first-shot accuracy + ráfagas) en ADS."),
-                ("Etapa 4 · Control de Recoil", "Tracking + Disparo sobre objetivos con HP compensando retroceso."),
-                ("Etapa 5 · Combate Pro (Recoil + Bloom)", "Dificultad alta con munición, recarga y mira lejana."),
+            stages_ui = [
+                ("1", "Control Puro", "Tracking sin disparo para aislar fluidez y cm/360 base.", "BÁSICO", ACCENT, ACCENT_DARK),
+                ("2", "Cadencia Anti-Spam", "Tiros semi-auto con bloqueo real para confirmar flicks X/Y.", "SEMI", BLUE, BLUE_DARK),
+                ("3", "Control de Bloom", "Dispersión dinámica y first-shot accuracy en ADS.", "BLOOM", BLUE, BLUE_DARK),
+                ("4", "Control de Recoil", "Tracking + disparo compensando retroceso sobre objetivos con HP.", "RECOIL", WARN, (62, 48, 22)),
+                ("5", "Combate Pro Completo", "Recoil + bloom + munición, recarga [R] y mira lejana.", "PRO", DANGER, (66, 26, 34)),
             ]
-            sy = 194.0
-            for head, desc in steps_info:
-                vp.blit(self.font_h2.render(head, True, ACCENT), (55, sy))
-                sy = draw_wrapped_text(vp, desc, 55, sy + 24, 545, self.font_sm, TEXT) + 6
+            spine_x = 68
+            vp.draw_line(BORDER, (spine_x, 198), (spine_x, 502), 2)
+
+            sy = 172.0
+            for num, head, desc, tag, t_col, t_bg in stages_ui:
+                vp.draw_rect(CARD_ELEV, (92, sy, 512, 62), border_radius=8)
+                vp.draw_rect(BORDER_SUBTLE, (92, sy, 512, 62), width=1, border_radius=8)
+                node_cy = sy + 31
+                vp.draw_circle(BG, (spine_x, node_cy), 14)
+                vp.draw_circle(t_col, (spine_x, node_cy), 13, 2)
+                n_lbl = self.font_xs.render(num, True, TEXT)
+                vp.blit(n_lbl, (spine_x - vp.tw(n_lbl) / 2.0, node_cy - vp.th(n_lbl) / 2.0))
+
+                vp.blit(self.font_card.render(head, True, TEXT), (106, sy + 8))
+                draw_badge(vp, 514, sy + 8, tag, self.font_xs, fg=t_col, bg=t_bg, border=t_col, height=20)
+                vp.blit(self.font_sm.render(desc, True, MUTED), (106, sy + 34))
+                sy += 70
 
             prog_btn = Button(
-                pygame.Rect(55, 554, 545, 48),
+                pygame.Rect(52, 548, 552, 50),
                 f"Iniciar Programa Progresivo (5 Etapas · {gspec.name})",
                 bg=ACCENT_DARK,
                 border=ACCENT,
+                accent_bar=MINT,
             )
             fast_btn = Button(
-                pygame.Rect(55, 612, 545, 42),
+                pygame.Rect(52, 608, 552, 42),
                 f"Calibración Rápida Bayesiana ({self.profile.calibration_rounds} rondas · Sin recoil)",
-                bg=CARD_ALT,
+                bg=CARD_ELEV,
+                fg=BLUE,
                 border=BLUE,
             )
-            prog_btn.draw(vp, self.font_h2, prog_btn.hit(lpos))
-            fast_btn.draw(vp, self.font_sm, fast_btn.hit(lpos))
-            if prog_btn.hit(lpos):
+            p_hov, f_hov = prog_btn.hit(lpos), fast_btn.hit(lpos)
+            prog_btn.draw(vp, self.font_card, hover=p_hov, pressed=p_hov and self._lmb_down)
+            fast_btn.draw(vp, self.font_sm, hover=f_hov, pressed=f_hov and self._lmb_down)
+            if p_hov:
                 actions.append(("start_prog", lambda: self._run_ai_calibration_flow(progressive=True)))
-            if fast_btn.hit(lpos):
+            if f_hov:
                 actions.append(("start_cal", lambda: self._run_ai_calibration_flow(progressive=False)))
 
-            vp.blit(self.font_h2.render("Selecciona tu Juego", True, TEXT), (668, 96))
-            gx, gy = 668, 126
+            # Right card: Active game selector + inline configuration + compact calibration log
+            draw_section_header(
+                vp, 668, 94, 558, "Juego y Parámetros Base", self.font_h2, TEXT,
+                right_tag=f"ACTIVO: {gspec.name.upper()}", right_font=self.font_xs, right_color=ACCENT,
+            )
+            gx, gy = 668, 134
             for gid, spec_g in GAMES.items():
                 sel = self.profile.game_id == gid
                 gb = Button(
-                    pygame.Rect(gx, gy, 178, 32),
+                    pygame.Rect(gx, gy, 180, 32),
                     spec_g.name,
-                    bg=ACCENT_DARK if sel else CARD_ALT,
+                    bg=ACCENT_DARK if sel else CARD_ELEV,
+                    fg=TEXT if sel else MUTED,
                     border=ACCENT if sel else BORDER,
+                    radius=7,
+                    accent_bar=MINT if sel else None,
                 )
-                gb.draw(vp, self.font_sm, gb.hit(lpos))
-                if gb.hit(lpos):
+                gh = gb.hit(lpos)
+                gb.draw(vp, self.font_sm, hover=gh, pressed=gh and self._lmb_down)
+                if gh:
                     actions.append((f"qgame_{gid}", lambda g=gid: self._switch_active_game(g)))
-                gx += 188
+                gx += 189
                 if gx > 1100:
                     gx = 668
                     gy += 38
 
-            vp.draw_line(BORDER, (666, 208), (1226, 208), 1)
+            is_fn = self.profile.game_id == "fortnite"
+            form_h = 156 if is_fn else 94
+            vp.draw_rect(BG_SEC, (668, 212, 558, form_h), border_radius=10)
+            vp.draw_rect(BORDER_SUBTLE, (668, 212, 558, form_h), width=1, border_radius=10)
             form_title = (
-                "Tus 4 Datos de Fortnite (igual que en Ajustes del juego)"
-                if self.profile.game_id == "fortnite"
-                else f"Configuración Actual ({gspec.name} · {self.profile.cm_per_360:.1f} cm/360)"
+                "Tus 4 Datos de Fortnite (idénticos al menú del juego)"
+                if is_fn
+                else f"Sensibilidad actual en {gspec.name} ({self.profile.cm_per_360:.1f} cm/360)"
             )
-            vp.blit(self.font_sm.render(form_title, True, ACCENT), (668, 214))
-            self.ai_dpi_in.draw(vp, self.font_mono, self.font_sm)
-            self.ai_x_in.draw(vp, self.font_mono, self.font_sm)
-            if self.profile.game_id == "fortnite":
-                self.ai_y_in.draw(vp, self.font_mono, self.font_sm)
-                self.ai_ads_in.draw(vp, self.font_mono, self.font_sm)
-                self.ai_scope_in.draw(vp, self.font_mono, self.font_sm)
-                save_q = Button(pygame.Rect(1072, 318, 152, 34), "Guardar datos", bg=CARD_ALT, border=ACCENT)
-                cal_sep_y = 368
-            else:
-                save_q = Button(pygame.Rect(1010, 254, 195, 34), "Guardar datos", bg=CARD_ALT, border=ACCENT)
-                cal_sep_y = 308
+            vp.blit(self.font_sm.render(form_title, True, ACCENT), (680, 218))
 
-            save_q.draw(vp, self.font_sm, save_q.hit(lpos))
-            if save_q.hit(lpos):
+            self.ai_dpi_in.draw(vp, self.font_mono, self.font_xs, hover=self.ai_dpi_in.rect.collidepoint(lpos))
+            self.ai_x_in.draw(vp, self.font_mono, self.font_xs, hover=self.ai_x_in.rect.collidepoint(lpos))
+            if is_fn:
+                self.ai_y_in.draw(vp, self.font_mono, self.font_xs, hover=self.ai_y_in.rect.collidepoint(lpos))
+                self.ai_ads_in.draw(vp, self.font_mono, self.font_xs, hover=self.ai_ads_in.rect.collidepoint(lpos))
+                self.ai_scope_in.draw(vp, self.font_mono, self.font_xs, hover=self.ai_scope_in.rect.collidepoint(lpos))
+                save_q = Button(pygame.Rect(1060, 320, 154, 34), "Guardar datos", bg=ACCENT_DARK, border=ACCENT)
+                cal_sep_y = 384
+            else:
+                save_q = Button(pygame.Rect(1020, 256, 194, 34), "Guardar datos", bg=ACCENT_DARK, border=ACCENT)
+                cal_sep_y = 322
+
+            sq_hov = save_q.hit(lpos)
+            save_q.draw(vp, self.font_sm, hover=sq_hov, pressed=sq_hov and self._lmb_down)
+            if sq_hov:
                 actions.append(("save_quick", lambda: self._apply_inline_inputs(from_ai_tab=True)))
 
-            vp.draw_line(BORDER, (666, cal_sep_y), (1226, cal_sep_y), 1)
-            vp.blit(self.font_h2.render("Últimas Calibraciones Guardadas", True, TEXT), (668, cal_sep_y + 10))
+            draw_section_header(
+                vp, 668, cal_sep_y, 558, "Últimas Calibraciones", self.font_h2, TEXT,
+                right_tag=f"{len(self.profile.calibrations)} guardadas", right_font=self.font_xs,
+            )
             if not self.profile.calibrations:
+                vp.draw_rect(BG_SEC, (668, cal_sep_y + 42, 558, 72), border_radius=8)
                 vp.blit(
-                    self.font_body.render("Aún no has completado una calibración.", True, MUTED),
-                    (668, cal_sep_y + 46),
+                    self.font_body.render("Aún no completaste una calibración en este perfil.", True, MUTED),
+                    (686, cal_sep_y + 68),
                 )
             else:
-                cy = cal_sep_y + 46
-                for rec in reversed(self.profile.calibrations[-6:]):
+                cy = cal_sep_y + 40
+                for idx_c, rec in enumerate(reversed(self.profile.calibrations[-6:])):
                     gid_r = rec.get("game_id", "valorant")
                     rn = get_game(gid_r).name
                     s_txt = format_sens(float(rec.get("optimal_game_sens", 0.0)), gid_r)
-                    txt = (
-                        f"{rec['timestamp'][:16].replace('T', ' ')} · {rn}: "
-                        f"{s_txt} ({rec['optimal_cm_360']:.1f} cm) "
-                        f"[{rec['confidence_pct']:.0f}% conf]"
-                    )
-                    vp.blit(self.font_sm.render(txt, True, TEXT), (668, cy))
-                    cy += 25
+                    row_bg = BG_SEC if idx_c % 2 == 0 else CARD_ELEV
+                    vp.draw_rect(row_bg, (668, cy, 558, 34), border_radius=6)
+                    ts_txt = rec["timestamp"][:16].replace("T", " ")
+                    vp.blit(self.font_xs.render(ts_txt, True, MUTED), (680, cy + 10))
+                    vp.blit(self.font_sm.render(rn, True, TEXT), (804, cy + 9))
+                    vp.blit(self.font_mono.render(f"{s_txt} ({rec['optimal_cm_360']:.1f} cm)", True, ACCENT), (945, cy + 8))
+                    conf_v = float(rec.get("confidence_pct", 0.0))
+                    draw_badge(vp, 1144, cy + 6, f"{conf_v:.0f}%", self.font_xs, fg=BLUE, bg=BLUE_DARK, height=22)
+                    cy += 38
         else:
             res = self.last_calibration
             opt_sens = cm360_to_sens(res.optimal_cm_360, self.profile.dpi, self.profile.game_id)
             opt_sens_str = format_sens(opt_sens, self.profile.game_id)
 
-            vp.draw_rect(CARD, (30, 76, 1220, 122), border_radius=12)
-            vp.draw_rect(ACCENT, (30, 76, 1220, 122), width=1, border_radius=12)
-
-            vp.blit(
-                self.font_sm.render("SENSIBILIDAD ÓPTIMA RECOMENDADA", True, ACCENT),
-                (52, 90),
+            # Elevated hero result card
+            draw_card(vp, (30, 76, 1220, 124), elevated=True, border_col=ACCENT, accent_top=ACCENT)
+            draw_badge(
+                vp, 52, 90, "CALIBRACIÓN ÓPTIMA", self.font_xs, fg=ACCENT, bg=ACCENT_DARK, border=ACCENT, height=22
             )
+            draw_badge(
+                vp,
+                214,
+                90,
+                f"CONFIANZA {res.confidence_pct:.0f}%",
+                self.font_xs,
+                fg=BLUE,
+                bg=BLUE_DARK,
+                border=BLUE,
+                height=22,
+            )
+
             if self.profile.game_id == "fortnite":
                 y_pct = opt_sens * res.recommended_y_ratio
                 headline = (
-                    f"X: {opt_sens:.1f}%  |  Y: {y_pct:.1f}%  |  "
-                    f"Objetivo: {res.recommended_ads_pct:.1f}%  |  Mira: {res.recommended_scope_pct:.1f}%"
+                    f"X {opt_sens:.1f}%   |   Y {y_pct:.1f}%   |   "
+                    f"Obj {res.recommended_ads_pct:.1f}%   |   Mira {res.recommended_scope_pct:.1f}%"
                 )
             else:
-                headline = f"{res.optimal_cm_360:.1f} cm/360   |   {gspec.name}: {opt_sens_str} @ {int(self.profile.dpi)} DPI"
-            vp.blit(self.font_h1.render(headline, True, TEXT), (52, 114))
-            sub_val = self.font_body.render(
-                f"{res.optimal_cm_360:.1f} cm/360 · Confianza: {res.confidence_pct:.1f}% · Mejor score: {res.best_observed_score:.1f}/100 ({res.best_observed_cm_360:.1f} cm/360)",
+                headline = f"{res.optimal_cm_360:.1f} cm/360   ·   {gspec.name}: {opt_sens_str}"
+            vp.blit(self.font_hero.render(headline, True, TEXT), (52, 120))
+            sub_val = self.font_sm.render(
+                f"Base física: {res.optimal_cm_360:.1f} cm/360 @ {int(self.profile.dpi)} DPI   ·   "
+                f"Mejor score observado: {res.best_observed_score:.1f}/100 ({res.best_observed_cm_360:.1f} cm/360)",
                 True,
                 MUTED,
             )
-            vp.blit(sub_val, (52, 158))
+            vp.blit(sub_val, (52, 162))
 
             def apply_opt() -> None:
                 self.profile.cm_per_360 = res.optimal_cm_360
@@ -976,47 +902,62 @@ class AimSenseApp:
                         pass
 
             apply_btn = Button(
-                pygame.Rect(950, 92, 280, 42),
+                pygame.Rect(946, 92, 284, 42),
                 "Aplicar a mi Perfil",
                 bg=ACCENT_DARK,
                 border=ACCENT,
+                accent_bar=MINT,
             )
             export_btn = Button(
-                pygame.Rect(950, 144, 136, 38),
+                pygame.Rect(946, 144, 138, 38),
                 "Descargar .TXT",
-                bg=(28, 72, 120),
+                bg=BLUE_DARK,
+                fg=BLUE,
                 border=BLUE,
             )
             re_btn = Button(
-                pygame.Rect(1094, 144, 136, 38),
+                pygame.Rect(1092, 144, 138, 38),
                 "Recalibrar",
-                bg=CARD_ALT,
+                bg=CARD,
+                fg=MUTED,
             )
-            apply_btn.draw(vp, self.font_h2, apply_btn.hit(lpos))
-            export_btn.draw(vp, self.font_sm, export_btn.hit(lpos))
-            re_btn.draw(vp, self.font_sm, re_btn.hit(lpos))
-            if apply_btn.hit(lpos):
+            ab_h, eb_h, rb_h = apply_btn.hit(lpos), export_btn.hit(lpos), re_btn.hit(lpos)
+            apply_btn.draw(vp, self.font_card, hover=ab_h, pressed=ab_h and self._lmb_down)
+            export_btn.draw(vp, self.font_sm, hover=eb_h, pressed=eb_h and self._lmb_down)
+            re_btn.draw(vp, self.font_sm, hover=rb_h, pressed=rb_h and self._lmb_down)
+            if ab_h:
                 actions.append(("apply_opt", apply_opt))
-            if export_btn.hit(lpos):
+            if eb_h:
                 actions.append(("export_txt", export_txt))
-            if re_btn.hit(lpos):
+            if rb_h:
                 actions.append(("recal", lambda: setattr(self, "last_calibration", None)))
 
-            self._draw_gp_curve(pygame.Rect(30, 212, 680, 466), res)
+            self._draw_gp_curve(pygame.Rect(30, 214, 680, 464), res, lpos=lpos)
 
-            vp.draw_rect(CARD, (730, 212, 520, 466), border_radius=12)
-            vp.draw_rect(BORDER, (730, 212, 520, 466), width=1, border_radius=12)
+            draw_card(vp, (730, 214, 520, 464))
+            draw_section_header(vp, 752, 228, 476, "Diagnóstico Biomecánico", self.font_h2, TEXT)
 
-            vp.blit(self.font_h2.render("Diagnóstico Biomecánico", True, TEXT), (752, 228))
-            dy = 262.0
+            # Visual overshoot vs undershoot bar derived from calibration rounds
+            obs_list = res.observations or []
+            avg_ov = sum(o.overshoot_rate for o in obs_list) / max(1, len(obs_list))
+            avg_un = sum(o.undershoot_rate for o in obs_list) / max(1, len(obs_list))
+            vp.draw_rect(BG_SEC, (752, 268, 476, 48), border_radius=8)
+            vp.blit(self.font_xs.render(f"OVERSHOOT {avg_ov*100:.0f}%", True, DANGER), (764, 274))
+            un_lbl = self.font_xs.render(f"UNDERSHOOT {avg_un*100:.0f}%", True, WARN)
+            vp.blit(un_lbl, (1216 - vp.tw(un_lbl), 274))
+            total_err = max(0.01, avg_ov + avg_un)
+            split_w = 452 * (avg_ov / total_err)
+            vp.draw_rect(WARN, (764, 296, 452, 8), border_radius=4)
+            if avg_ov > 0.0:
+                vp.draw_rect(DANGER, (764, 296, max(6.0, split_w), 8), border_radius=4)
+
+            dy = 328.0
             for line in res.diagnosis_lines:
-                dy = draw_wrapped_text(vp, "• " + line, 752, dy, 476, self.font_sm, TEXT) + 6
+                dy = draw_wrapped_text(vp, "• " + line, 752, dy, 476, self.font_sm, TEXT) + 4
 
-            vp.draw_line(BORDER, (752, dy + 4), (1228, dy + 4), 1)
-            vp.blit(self.font_h2.render("Plan de Mejora Recomendado", True, WARN), (752, dy + 14))
-            dy += 44
+            dy = draw_section_header(vp, 752, dy + 6, 476, "Plan de Mejora Recomendado", self.font_h2, WARN)
             for tip in res.training_tips:
-                dy = draw_wrapped_text(vp, "-> " + tip, 752, dy, 476, self.font_sm, MUTED) + 5
+                dy = draw_wrapped_text(vp, "-> " + tip, 752, dy, 476, self.font_sm, MUTED) + 4
 
         return actions
 
@@ -1084,134 +1025,183 @@ class AimSenseApp:
         vp = self.vp
         actions: List[Tuple[str, Callable[[], None]]] = []
         gspec = get_game(self.profile.game_id)
-        vp.blit(
-            self.font_h1.render(f"Entrenamiento Libre — {gspec.name} (FOV {gspec.default_hfov}°)", True, TEXT),
-            (30, 80),
+
+        vp.blit(self.font_h1.render("Campo de Entrenamiento 3D", True, TEXT), (30, 76))
+        draw_badge(
+            vp,
+            364,
+            82,
+            f"{gspec.name.upper()} · FOV {gspec.default_hfov:.0f}°",
+            self.font_xs,
+            fg=BLUE,
+            bg=BLUE_DARK,
+            border=BLUE,
         )
 
-        col_w, row_h = 290, 130
+        # Left 2x4 scenario cards grid with custom vector glyphs
+        col_w, row_h = 294, 132
         for idx, (sid, spec) in enumerate(SCENARIOS.items()):
             col_i = idx % 2
             row_i = idx // 2
-            cx = 30 + col_i * (col_w + 14)
+            cx = 30 + col_i * (col_w + 12)
             cy = 118 + row_i * (row_h + 10)
             sel = self.selected_scenario == sid
             is_rec = spec.recommended_for in ("all", gspec.category)
             rect = pygame.Rect(cx, cy, col_w, row_h)
-            vp.draw_rect(CARD_ALT if sel else CARD, rect, border_radius=10)
-            vp.draw_rect(ACCENT if sel else BORDER, rect, width=2 if sel else 1, border_radius=10)
+            hovered = rect.collidepoint(lpos)
 
-            vp.blit(self.font_h2.render(spec.name, True, ACCENT if sel else TEXT), (cx + 12, cy + 8))
+            draw_card(
+                vp,
+                rect,
+                elevated=sel or hovered,
+                border_col=ACCENT if sel else (BLUE if hovered else BORDER),
+                accent_top=ACCENT if sel else None,
+                radius=10,
+                border_width=2 if sel else 1,
+            )
+
+            # Mini glyph box
+            vp.draw_rect(BG_SEC, (cx + 12, cy + 12, 30, 30), border_radius=7)
+            draw_scenario_icon(vp, sid, cx + 27, cy + 27, 20, ACCENT if sel else BLUE)
+
+            vp.blit(self.font_card.render(spec.name, True, ACCENT if sel else TEXT), (cx + 50, cy + 10))
+            vp.blit(self.font_xs.render(spec.subtitle, True, WARN), (cx + 50, cy + 30))
             if is_rec:
-                tag = self.font_sm.render("Rec.", True, ACCENT)
-                vp.blit(tag, (cx + col_w - vp.tw(tag) - 10, cy + 12))
-            vp.blit(self.font_sm.render(spec.subtitle, True, WARN), (cx + 12, cy + 32))
-            draw_wrapped_text(vp, spec.description, cx + 12, cy + 54, col_w - 24, self.font_sm, MUTED, line_gap=2)
+                draw_badge(vp, cx + col_w - 50, cy + 11, "Rec.", self.font_xs, fg=ACCENT, bg=ACCENT_DARK, height=19, pad_x=7)
+            draw_wrapped_text(vp, spec.description, cx + 12, cy + 52, col_w - 24, self.font_sm, MUTED, line_gap=2)
 
-            if rect.collidepoint(lpos):
+            if hovered:
                 actions.append((f"sel_{sid}", lambda s=sid: self._select_scenario(s)))
 
-        vp.draw_rect(CARD, (645, 118, 605, 554), border_radius=12)
-        vp.draw_rect(BORDER, (645, 118, 605, 554), width=1, border_radius=12)
+        # Right panel: Warmup Hero Banner + Free Config + Telemetry Summary
+        draw_card(vp, (648, 118, 602, 558))
+
+        # Highlighted Daily Warmup CTA card
+        draw_card(vp, (668, 134, 562, 74), elevated=True, border_col=ACCENT, accent_top=ACCENT, radius=10)
+        vp.blit(self.font_card.render("Rutina Diaria Guiada · Warmup 3m", True, MINT), (684, 146))
+        vp.blit(
+            self.font_sm.render("4 rondas rápidas de 40s sin modificar tu sensibilidad.", True, MUTED),
+            (684, 172),
+        )
+        warmup_btn = Button(
+            pygame.Rect(1038, 149, 178, 44),
+            "Warmup Diario (3m)",
+            bg=ACCENT_DARK,
+            border=ACCENT,
+            accent_bar=MINT,
+        )
+        wb_h = warmup_btn.hit(lpos)
+        warmup_btn.draw(vp, self.font_sm, hover=wb_h, pressed=wb_h and self._lmb_down)
+        if wb_h:
+            actions.append(("warmup", self._run_warmup_flow))
 
         spec = SCENARIOS[self.selected_scenario]
-        vp.blit(self.font_h2.render(f"Escenario: {spec.name}", True, TEXT), (668, 132))
+        draw_section_header(
+            vp, 668, 222, 562, f"Entrenamiento Libre · {spec.name}", self.font_h2, TEXT,
+            right_tag="CONFIGURACIÓN", right_font=self.font_xs, right_color=BLUE,
+        )
 
-        vp.blit(self.font_sm.render("Dificultad:", True, MUTED), (668, 168))
+        vp.blit(self.font_sm.render("Dificultad", True, MUTED), (668, 266))
         dx = 766
         for did, dspec in DIFFICULTIES.items():
             active = self.selected_difficulty == did
             b = Button(
-                pygame.Rect(dx, 162, 142, 30),
+                pygame.Rect(dx, 260, 148, 30),
                 dspec.name,
-                bg=ACCENT_DARK if active else CARD_ALT,
+                bg=ACCENT_DARK if active else CARD_ELEV,
+                fg=TEXT if active else MUTED,
                 border=ACCENT if active else BORDER,
+                radius=7,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 def pick_diff(d=did, dm=dspec.default_mechanics) -> None:
                     self.selected_difficulty = d
                     self.selected_mechanics = dm
                 actions.append((f"diff_{did}", pick_diff))
-            dx += 150
+            dx += 156
 
-        vp.blit(self.font_sm.render("Arma:", True, MUTED), (668, 208))
+        vp.blit(self.font_sm.render("Arma", True, MUTED), (668, 304))
         wx = 766
         for wid in spec.allowed_weapons:
             wspec = WEAPONS[wid]
             active = self.selected_weapon == wid
             short_name = "Sin arma" if wid == "none" else wspec.name.split(" (")[0]
             b = Button(
-                pygame.Rect(wx, 202, 142, 30),
+                pygame.Rect(wx, 298, 148, 30),
                 short_name,
-                bg=(34, 88, 145) if active else CARD_ALT,
+                bg=BLUE_DARK if active else CARD_ELEV,
+                fg=TEXT if active else MUTED,
                 border=BLUE if active else BORDER,
+                radius=7,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 actions.append((f"weap_{wid}", lambda w=wid: setattr(self, "selected_weapon", w)))
-            wx += 150
+            wx += 156
 
-        vp.blit(self.font_sm.render("Regla:", True, MUTED), (668, 248))
+        vp.blit(self.font_sm.render("Mecánica", True, MUTED), (668, 342))
         mx = 766
         short_mech = {"pure": "Puro", "bloom": "Solo Bloom", "recoil": "Solo Recoil", "full": "Completo"}
         for mid in ("pure", "bloom", "recoil", "full"):
             active = self.selected_mechanics == mid
             b = Button(
-                pygame.Rect(mx, 242, 108, 30),
+                pygame.Rect(mx, 336, 110, 30),
                 short_mech[mid],
-                bg=ACCENT_DARK if active else CARD_ALT,
+                bg=ACCENT_DARK if active else CARD_ELEV,
+                fg=TEXT if active else MUTED,
                 border=ACCENT if active else BORDER,
+                radius=7,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 actions.append((f"mech_{mid}", lambda m=mid: setattr(self, "selected_mechanics", m)))
-            mx += 114
+            mx += 116
 
-        vp.blit(self.font_sm.render("Duración:", True, MUTED), (668, 288))
+        vp.blit(self.font_sm.render("Duración", True, MUTED), (668, 380))
         tx = 766
         for dur in (30.0, 45.0, 60.0):
             active = abs(self.train_duration_s - dur) < 0.1
             b = Button(
-                pygame.Rect(tx, 282, 74, 30),
+                pygame.Rect(tx, 374, 72, 30),
                 f"{int(dur)}s",
-                bg=ACCENT_DARK if active else CARD_ALT,
+                bg=ACCENT_DARK if active else CARD_ELEV,
+                fg=TEXT if active else MUTED,
                 border=ACCENT if active else BORDER,
+                radius=7,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 actions.append((f"dur_{dur}", lambda d=dur: setattr(self, "train_duration_s", d)))
-            tx += 84
+            tx += 80
 
         launch_btn = Button(
-            pygame.Rect(668, 326, 362, 44),
-            f"Jugar {spec.name} ({int(self.train_duration_s)}s)",
-            bg=ACCENT_DARK,
-            border=ACCENT,
-        )
-        warmup_btn = Button(
-            pygame.Rect(1040, 326, 186, 44),
-            "Warmup Diario (3m)",
-            bg=(28, 72, 120),
+            pygame.Rect(1018, 372, 212, 36),
+            f"Jugar {int(self.train_duration_s)}s  ->",
+            bg=BLUE_DARK,
+            fg=TEXT,
             border=BLUE,
+            accent_bar=BLUE,
         )
-        launch_btn.draw(vp, self.font_h2, launch_btn.hit(lpos))
-        warmup_btn.draw(vp, self.font_sm, warmup_btn.hit(lpos))
-        if launch_btn.hit(lpos):
+        lb_h = launch_btn.hit(lpos)
+        launch_btn.draw(vp, self.font_card, hover=lb_h, pressed=lb_h and self._lmb_down)
+        if lb_h:
             actions.append(("launch_train", self._launch_training))
-        if warmup_btn.hit(lpos):
-            actions.append(("warmup", self._run_warmup_flow))
 
-        vp.draw_line(BORDER, (668, 384), (1226, 384), 1)
-        vp.blit(self.font_h2.render("Última Ronda Completada", True, TEXT), (668, 396))
+        draw_section_header(vp, 668, 424, 562, "Telemetría de Última Ronda", self.font_h2, TEXT)
 
         if self.last_round_metrics is None:
+            vp.draw_rect(BG_SEC, (668, 466, 562, 188), border_radius=8)
             draw_wrapped_text(
                 vp,
-                "Completa una ronda para ver tu desglose biomecánico completo: Score, TTK, Overshoot, Undershoot, Jitter, Eficiencia de Trazo y Anti-Spam.",
-                668,
-                434,
-                554,
+                "Completa una ronda o un Warmup Diario para ver el análisis biomecánico: Score, TTK, Overshoot vs Undershoot, Eficiencia de Trazo, Micro-Jitter y bloqueos anti-spam.",
+                688,
+                512,
+                522,
                 self.font_body,
                 MUTED,
             )
@@ -1230,83 +1220,107 @@ class AimSenseApp:
                 rows = [
                     ("Score Compuesto", f"{m.composite_score:.1f} / 100", ACCENT),
                     ("Precisión / Headshots", f"{m.accuracy_pct:.1f}%  /  {m.headshot_pct:.1f}% HS", TEXT),
-                    ("TTK Promedio / Reacción", f"{m.avg_ttk_ms:.0f} ms  /  {m.avg_reaction_ms:.0f} ms", TEXT),
+                    ("TTK / Reacción", f"{m.avg_ttk_ms:.0f} ms  /  {m.avg_reaction_ms:.0f} ms", BLUE),
                     ("Overshoot / Undershoot", f"{m.overshoot_rate*100:.0f}% ({m.avg_overshoot_deg:.1f}°)  /  {m.undershoot_rate*100:.0f}% ({m.avg_undershoot_deg:.1f}°)", WARN),
                     ("Eficiencia de Trazo", f"{m.avg_path_efficiency*100:.1f}%", BLUE),
-                    ("Micro-Jitter", f"{m.jitter_index:.2f} rev/objetivo", TEXT),
-                    ("Bajas / Disparos / Spam", f"{m.targets_hit} bajas · {m.shots_fired} tiros · {m.spam_attempts} spam", MUTED),
+                    ("Micro-Jitter", f"{m.jitter_index:.2f} rev/obj", TEXT),
+                    ("Bajas · Tiros · Spam", f"{m.targets_hit} bajas · {m.shots_fired} tiros · {m.spam_attempts} spam", MUTED),
                 ]
-            ry = 432
-            for k, v, col in rows:
-                vp.blit(self.font_body.render(k, True, MUTED), (668, ry))
+            ry = 464
+            for idx_r, (k, v, col) in enumerate(rows):
+                vp.draw_rect(BG_SEC if idx_r % 2 == 0 else CARD_ELEV, (668, ry, 562, 26), border_radius=5)
+                vp.blit(self.font_sm.render(k, True, MUTED), (680, ry + 5))
                 vs = self.font_mono.render(v, True, col)
-                vp.blit(vs, (1226 - vp.tw(vs), ry))
-                ry += 32
+                vp.blit(vs, (1218 - vp.tw(vs), ry + 4))
+                ry += 28
 
         return actions
 
     def _draw_converter_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
         actions: List[Tuple[str, Callable[[], None]]] = []
-        vp.blit(self.font_h1.render("Conversor Universal de Sensibilidad", True, TEXT), (30, 80))
+        vp.blit(self.font_h1.render("Conversor Universal de Sensibilidad", True, TEXT), (30, 76))
         vp.blit(
-            self.font_body.render("Conversión física exacta preservando cm/360 y memoria muscular entre juegos y DPIs.", True, MUTED),
-            (30, 112),
+            self.font_sm.render("Conversión física exacta preservando cm/360 y memoria muscular entre juegos y DPIs.", True, MUTED),
+            (30, 108),
         )
 
-        for c in ((30, 142, 595, 530), (645, 142, 605, 530)):
-            vp.draw_rect(CARD, c, border_radius=12)
-            vp.draw_rect(BORDER, c, width=1, border_radius=12)
+        draw_card(vp, (30, 136, 575, 540), accent_top=ACCENT)
+        draw_card(vp, (675, 136, 575, 540), accent_top=BLUE)
 
-        vp.blit(self.font_h2.render("Origen", True, ACCENT), (56, 160))
-        self.conv_sens_in.draw(vp, self.font_mono, self.font_sm)
-        self.conv_dpi_from_in.draw(vp, self.font_mono, self.font_sm)
+        # Center directional instrument badge
+        vp.draw_rect(CARD_ELEV, (614, 344, 52, 42), border_radius=21)
+        vp.draw_rect(ACCENT, (614, 344, 52, 42), width=1, border_radius=21)
+        arr = self.font_h2.render("->", True, MINT)
+        vp.blit(arr, (640 - vp.tw(arr) / 2.0, 353))
 
-        vp.blit(self.font_sm.render("Juego Origen:", True, MUTED), (56, 270))
-        gx, gy = 56, 296
+        draw_section_header(vp, 54, 152, 526, "Origen", self.font_h2, ACCENT, right_tag="INPUT", right_font=self.font_xs)
+        self.conv_sens_in.draw(vp, self.font_mono, self.font_xs, hover=self.conv_sens_in.rect.collidepoint(lpos))
+        self.conv_dpi_from_in.draw(vp, self.font_mono, self.font_xs, hover=self.conv_dpi_from_in.rect.collidepoint(lpos))
+
+        vp.blit(self.font_sm.render("Juego de Origen", True, MUTED), (54, 266))
+        gx, gy = 54, 290
         for gid, gspec in GAMES.items():
             sel = self.conv_from_game == gid
             b = Button(
-                pygame.Rect(gx, gy, 174, 38),
+                pygame.Rect(gx, gy, 170, 38),
                 gspec.name,
-                bg=ACCENT_DARK if sel else CARD_ALT,
+                bg=ACCENT_DARK if sel else CARD_ELEV,
+                fg=TEXT if sel else MUTED,
                 border=ACCENT if sel else BORDER,
+                accent_bar=MINT if sel else None,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 actions.append((f"cf_{gid}", lambda g=gid: setattr(self, "conv_from_game", g)))
-            gx += 184
-            if gx > 470:
-                gx = 56
-                gy += 48
-
-        vp.blit(self.font_h2.render("Destino", True, BLUE), (668, 160))
-        self.conv_dpi_to_in.draw(vp, self.font_mono, self.font_sm)
-        vp.blit(self.font_sm.render("Juego Destino:", True, MUTED), (668, 270))
-        gx, gy = 668, 296
-        for gid, gspec in GAMES.items():
-            sel = self.conv_to_game == gid
-            b = Button(
-                pygame.Rect(gx, gy, 174, 38),
-                gspec.name,
-                bg=(34, 88, 145) if sel else CARD_ALT,
-                border=BLUE if sel else BORDER,
-            )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
-                actions.append((f"ct_{gid}", lambda g=gid: setattr(self, "conv_to_game", g)))
-            gx += 184
-            if gx > 1100:
-                gx = 668
+            gx += 178
+            if gx > 450:
+                gx = 54
                 gy += 48
 
         s_val = self.conv_sens_in.parse()
         d1 = self.conv_dpi_from_in.parse()
         d2 = self.conv_dpi_to_in.parse()
 
-        vp.draw_rect((16, 20, 29), (668, 418, 558, 155), border_radius=10)
-        vp.draw_rect(BORDER, (668, 418, 558, 155), width=1, border_radius=10)
+        # Origin quick physical summary box
+        vp.draw_rect(BG_SEC, (54, 412, 526, 172), border_radius=10)
+        vp.draw_rect(BORDER_SUBTLE, (54, 412, 526, 172), width=1, border_radius=10)
+        if s_val and d1:
+            cm_in = sens_to_cm360(s_val, d1, self.conv_from_game)
+            edpi_in = compute_edpi(s_val, d1)
+            vp.blit(self.font_xs.render("PERFIL FÍSICO DE ENTRADA", True, MUTED), (74, 428))
+            vp.blit(self.font_mono_lg.render(f"{cm_in:.2f} cm/360", True, TEXT), (74, 456))
+            vp.blit(self.font_body.render(f"eDPI Origen: {edpi_in:.0f}", True, ACCENT), (74, 502))
+            vp.blit(self.font_xs.render(f"Juego: {get_game(self.conv_from_game).name} @ {int(d1)} DPI", True, MUTED), (74, 534))
+        else:
+            vp.blit(self.font_body.render("Ingresa sensibilidad y DPI válidos.", True, DANGER), (74, 486))
 
+        draw_section_header(vp, 699, 152, 526, "Destino Equivalente", self.font_h2, BLUE, right_tag="OUTPUT", right_font=self.font_xs)
+        self.conv_dpi_to_in.draw(vp, self.font_mono, self.font_xs, hover=self.conv_dpi_to_in.rect.collidepoint(lpos))
+
+        vp.blit(self.font_sm.render("Juego de Destino", True, MUTED), (699, 266))
+        gx, gy = 699, 290
+        for gid, gspec in GAMES.items():
+            sel = self.conv_to_game == gid
+            b = Button(
+                pygame.Rect(gx, gy, 170, 38),
+                gspec.name,
+                bg=BLUE_DARK if sel else CARD_ELEV,
+                fg=TEXT if sel else MUTED,
+                border=BLUE if sel else BORDER,
+                accent_bar=BLUE if sel else None,
+            )
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
+                actions.append((f"ct_{gid}", lambda g=gid: setattr(self, "conv_to_game", g)))
+            gx += 178
+            if gx > 1100:
+                gx = 699
+                gy += 48
+
+        draw_card(vp, (699, 412, 526, 172), elevated=True, border_col=ACCENT if (s_val and d1 and d2) else BORDER, radius=10)
         if s_val and d1 and d2:
             cm = sens_to_cm360(s_val, d1, self.conv_from_game)
             out_s = convert_sens(s_val, d1, self.conv_from_game, d2, self.conv_to_game)
@@ -1315,27 +1329,24 @@ class AimSenseApp:
             edpi_to = compute_edpi(out_s, d2)
 
             vp.blit(
-                self.font_sm.render(f"Resultado para {get_game(self.conv_to_game).name}:", True, MUTED),
-                (690, 436),
+                self.font_xs.render(f"RESULTADO EXACTO PARA {get_game(self.conv_to_game).name.upper()}", True, ACCENT),
+                (720, 428),
             )
-            vp.blit(self.font_h1.render(f"{out_str}", True, ACCENT), (690, 462))
-            vp.blit(
-                self.font_body.render(f"Distancia física: {cm:.2f} cm/360", True, TEXT),
-                (690, 504),
-            )
-            vp.blit(
-                self.font_sm.render(f"eDPI Origen: {edpi_from:.0f}   |   eDPI Destino: {edpi_to:.0f}", True, MUTED),
-                (690, 534),
-            )
+            vp.blit(self.font_mono_lg.render(f"{out_str}", True, MINT), (720, 454))
+            draw_badge(vp, 720, 496, f"{cm:.2f} cm/360", self.font_sm, fg=TEXT, bg=BG_SEC, border=BORDER, height=26)
+            draw_badge(vp, 864, 496, f"eDPI Destino: {edpi_to:.0f}", self.font_sm, fg=BLUE, bg=BLUE_DARK, border=BLUE, height=26)
+            vp.blit(self.font_xs.render(f"eDPI Origen: {edpi_from:.0f}   ·   DPI Destino: {int(d2)}", True, MUTED), (720, 536))
 
             sync_btn = Button(
-                pygame.Rect(668, 594, 558, 44),
+                pygame.Rect(699, 602, 526, 46),
                 "Usar esta sensibilidad como mi perfil activo",
                 bg=ACCENT_DARK,
                 border=ACCENT,
+                accent_bar=MINT,
             )
-            sync_btn.draw(vp, self.font_body, sync_btn.hit(lpos))
-            if sync_btn.hit(lpos):
+            sb_h = sync_btn.hit(lpos)
+            sync_btn.draw(vp, self.font_card, hover=sb_h, pressed=sb_h and self._lmb_down)
+            if sb_h:
                 def apply_conv() -> None:
                     self.profile.game_id = self.conv_to_game
                     self.profile.dpi = d2
@@ -1348,7 +1359,7 @@ class AimSenseApp:
         else:
             vp.blit(
                 self.font_body.render("Ingresa valores numéricos válidos mayores a 0.", True, DANGER),
-                (690, 480),
+                (720, 486),
             )
 
         return actions
@@ -1356,7 +1367,8 @@ class AimSenseApp:
     def _draw_analytics_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
         actions: List[Tuple[str, Callable[[], None]]] = []
-        vp.blit(self.font_h1.render("Analíticas Multi-Día y Progreso", True, TEXT), (30, 78))
+        vp.blit(self.font_h1.render("Panel de Telemetría Multi-Día", True, TEXT), (30, 76))
+        draw_badge(vp, 396, 82, "DATOS LOCALES", self.font_xs, fg=BLUE, bg=BLUE_DARK, border=BLUE)
 
         def export_csv() -> None:
             out_path = export_sessions_csv(self.profile)
@@ -1370,72 +1382,119 @@ class AimSenseApp:
         csv_btn = Button(
             pygame.Rect(1010, 76, 240, 36),
             "Exportar Historial (.CSV)",
-            bg=(28, 72, 120),
+            bg=BLUE_DARK,
+            fg=BLUE,
             border=BLUE,
+            accent_bar=BLUE,
         )
-        csv_btn.draw(vp, self.font_sm, csv_btn.hit(lpos))
-        if csv_btn.hit(lpos):
+        cb_h = csv_btn.hit(lpos)
+        csv_btn.draw(vp, self.font_sm, hover=cb_h, pressed=cb_h and self._lmb_down)
+        if cb_h:
             actions.append(("export_csv", export_csv))
 
         summary = compute_multiday_summary(self.profile)
         delta = float(summary["delta_vs_day1"])
         delta_str = f"{delta:+.1f}" if summary["total_sessions"] > 0 else "0.0"
         delta_col = ACCENT if delta >= 0 else DANGER
-        kpis = [
-            ("Días Activos / Rondas", f"{summary['active_days']} días · {summary['total_sessions']} rondas", TEXT),
-            ("Hoy vs Día 1 (Score)", f"{summary['latest_day_avg']:.1f} vs {summary['first_day_avg']:.1f} ({delta_str})", delta_col),
-            ("Mejor / Precisión Media", f"{summary['best_score']:.1f} · {summary['avg_accuracy']:.1f}%", BLUE),
-            ("Overshoot vs Undershoot", f"{summary['avg_overshoot_pct']:.0f}% ov · {summary['avg_undershoot_pct']:.0f}% un", WARN),
-        ]
+
+        # 4 Telemetry KPI cards
         kx = 30
-        for k_lbl, k_val, k_col in kpis:
-            vp.draw_rect(CARD, (kx, 120, 294, 64), border_radius=10)
-            vp.draw_rect(BORDER, (kx, 120, 294, 64), width=1, border_radius=10)
-            vp.blit(self.font_sm.render(k_lbl, True, MUTED), (kx + 14, 128))
-            vp.blit(self.font_h2.render(k_val, True, k_col), (kx + 14, 150))
-            kx += 309
+        kpi_w = 294
+        # KPI 1
+        draw_card(vp, (kx, 122, kpi_w, 74), accent_top=TEXT, radius=10)
+        vp.blit(self.font_xs.render("DÍAS ACTIVOS / RONDAS", True, MUTED), (kx + 16, 132))
+        vp.blit(self.font_h2.render(f"{summary['active_days']} días · {summary['total_sessions']} rondas", True, TEXT), (kx + 16, 156))
 
+        # KPI 2
+        kx += 309
+        draw_card(vp, (kx, 122, kpi_w, 74), accent_top=delta_col, radius=10)
+        vp.blit(self.font_xs.render("HOY VS DÍA 1 (SCORE)", True, MUTED), (kx + 16, 132))
+        vp.blit(self.font_mono.render(f"{summary['latest_day_avg']:.1f} vs {summary['first_day_avg']:.1f}", True, TEXT), (kx + 16, 158))
+        draw_badge(vp, kx + 206, 154, delta_str, self.font_xs, fg=delta_col, bg=BG_SEC, border=delta_col, height=22)
+
+        # KPI 3
+        kx += 309
+        draw_card(vp, (kx, 122, kpi_w, 74), accent_top=BLUE, radius=10)
+        vp.blit(self.font_xs.render("MEJOR / PRECISIÓN MEDIA", True, MUTED), (kx + 16, 132))
+        vp.blit(self.font_mono.render(f"{summary['best_score']:.1f} pts · {summary['avg_accuracy']:.1f}%", True, BLUE), (kx + 16, 158))
+
+        # KPI 4 (Overshoot vs Undershoot with dual bar)
+        kx += 309
+        draw_card(vp, (kx, 122, kpi_w, 74), accent_top=WARN, radius=10)
+        vp.blit(self.font_xs.render("OVERSHOOT VS UNDERSHOOT", True, MUTED), (kx + 16, 132))
+        ov_p = float(summary["avg_overshoot_pct"])
+        un_p = float(summary["avg_undershoot_pct"])
+        vp.blit(self.font_mono.render(f"{ov_p:.0f}% ov · {un_p:.0f}% un", True, WARN), (kx + 16, 152))
+        vp.draw_rect(BG_SEC, (kx + 16, 178, 260, 6), border_radius=3)
+        tot_ou = max(1.0, ov_p + un_p)
+        if ov_p + un_p > 0:
+            vp.draw_rect(WARN, (kx + 16, 178, 260, 6), border_radius=3)
+            if ov_p > 0:
+                vp.draw_rect(DANGER, (kx + 16, 178, max(6.0, 260 * (ov_p / tot_ou)), 6), border_radius=3)
+
+        # Telemetry Evolution Chart
         sessions = self.profile.sessions
-        vp.draw_rect(CARD, (30, 196, 1220, 196), border_radius=12)
-        vp.draw_rect(BORDER, (30, 196, 1220, 196), width=1, border_radius=12)
-
-        vp.blit(self.font_h2.render("Evolución de Score (últimas 25 sesiones)", True, TEXT), (52, 206))
+        draw_card(vp, (30, 208, 1220, 198))
+        draw_section_header(
+            vp, 52, 218, 1176, "Evolución de Score (últimas 25 sesiones)", self.font_h2, TEXT,
+            right_tag="HOVER SOBRE PUNTOS PARA VER DETALLE", right_font=self.font_xs,
+        )
 
         if len(sessions) < 2:
+            vp.draw_rect(BG, (52, 260, 1176, 126), border_radius=8)
             vp.blit(
-                self.font_body.render("Completa al menos 2 rondas de entrenamiento o calibración para ver tu gráfica de progreso.", True, MUTED),
-                (52, 284),
+                self.font_body.render("Completa al menos 2 rondas de entrenamiento o calibración para graficar tu evolución.", True, MUTED),
+                (72, 312),
             )
         else:
             recent = sessions[-25:]
-            ox, oy, pw, ph = 88, 240, 1120, 134
+            ox, oy, pw, ph = 86, 260, 1134, 126
+            vp.draw_rect(BG, (ox, oy, pw, ph), border_radius=6)
+            vp.draw_rect(BORDER_SUBTLE, (ox, oy, pw, ph), width=1, border_radius=6)
             for v in (0, 25, 50, 75, 100):
                 py = oy + ph - (v / 100.0) * ph
-                vp.draw_line((32, 40, 56), (ox, py), (ox + pw, py), 1)
-                lbl = self.font_sm.render(str(v), True, MUTED)
-                vp.blit(lbl, (ox - vp.tw(lbl) - 8, py - 8))
+                vp.draw_line(GRID_LINE, (ox, py), (ox + pw, py), 1)
+                lbl = self.font_xs.render(str(v), True, MUTED)
+                vp.blit(lbl, (ox - vp.tw(lbl) - 8, py - 7))
 
-            pts = []
+            pts: List[Tuple[float, float]] = []
             for idx, s in enumerate(recent):
                 fx = idx / max(1, len(recent) - 1)
                 fy = max(0.0, min(100.0, float(s.get("score", 0.0)))) / 100.0
                 pts.append((ox + fx * pw, oy + ph - fy * ph))
+
+            # Subtle translucent area fill under trajectory
+            area_surf = pygame.Surface((vp.win_w, vp.win_h), pygame.SRCALPHA)
+            poly_pts = [vp.pt(ox, oy + ph)] + [vp.pt(*p) for p in pts] + [vp.pt(ox + pw, oy + ph)]
+            if len(poly_pts) >= 3:
+                pygame.draw.polygon(area_surf, (0, 200, 150, 32), poly_pts)
+                self.screen.blit(area_surf, (0, 0))
+
             vp.draw_lines(ACCENT, False, pts, 3)
-            for p in pts:
-                vp.draw_circle(BLUE, p, 4)
+            for idx, (p, s) in enumerate(zip(pts, recent)):
+                hov = (lpos[0] - p[0]) ** 2 + (lpos[1] - p[1]) ** 2 <= 100
+                vp.draw_circle(MINT if hov else BLUE, p, 6 if hov else 4)
+                vp.draw_circle(TEXT, p, 6 if hov else 4, 1)
+                if hov:
+                    sn = SCENARIOS.get(s.get("scenario_id", ""), SCENARIOS["micro_flick"]).name
+                    self._pending_tooltip = (
+                        f"{s.get('timestamp', '')[:16].replace('T', ' ')} · {sn}: {s.get('score', 0):.1f}/100 ({s.get('accuracy_pct', 0):.0f}%)",
+                        (int(p[0]), int(p[1])),
+                    )
 
-        vp.draw_rect(CARD, (30, 404, 1220, 274), border_radius=12)
-        vp.draw_rect(BORDER, (30, 404, 1220, 274), width=1, border_radius=12)
-        vp.blit(self.font_h2.render("Historial Reciente", True, TEXT), (52, 418))
+        # Recent Sessions Zebra Table
+        draw_card(vp, (30, 418, 1220, 260))
+        vp.blit(self.font_h2.render("Historial Reciente", True, TEXT), (52, 430))
 
+        vp.draw_rect(CARD_ELEV, (50, 460, 1180, 26), border_radius=5)
         headers = ["Fecha", "Escenario", "cm/360", "Score", "Precisión", "HS%", "TTK", "Overshoot", "Undershoot"]
-        xs = [52, 220, 415, 510, 600, 705, 795, 910, 1050]
+        xs = [62, 230, 425, 520, 610, 715, 805, 920, 1060]
         for h_txt, x in zip(headers, xs):
-            vp.blit(self.font_sm.render(h_txt, True, MUTED), (x, 450))
-        vp.draw_line(BORDER, (52, 472), (1228, 472), 1)
+            vp.blit(self.font_xs.render(h_txt.upper(), True, MUTED), (x, 466))
 
-        ry = 482
-        for s in reversed(sessions[-6:]):
+        ry = 492
+        for idx_s, s in enumerate(reversed(sessions[-6:])):
+            vp.draw_rect(BG_SEC if idx_s % 2 == 0 else CARD, (50, ry, 1180, 28), border_radius=5)
             scen_name = SCENARIOS.get(s.get("scenario_id", ""), SCENARIOS["micro_flick"]).name
             vals = [
                 s.get("timestamp", "")[:16].replace("T", " "),
@@ -1448,91 +1507,109 @@ class AimSenseApp:
                 f"{s.get('overshoot_rate', 0)*100:.0f}%",
                 f"{s.get('undershoot_rate', 0)*100:.0f}%",
             ]
-            for v, x in zip(vals, xs):
-                col = ACCENT if v == vals[3] else TEXT
-                vp.blit(self.font_sm.render(v, True, col), (x, ry))
+            for c_idx, (v, x) in enumerate(zip(vals, xs)):
+                if c_idx == 3:
+                    col = ACCENT
+                    fnt = self.font_mono
+                elif c_idx in (2, 4, 5, 6, 7, 8):
+                    col = MUTED if c_idx in (7, 8) else TEXT
+                    fnt = self.font_mono
+                else:
+                    col = MUTED if c_idx == 0 else TEXT
+                    fnt = self.font_sm
+                vp.blit(fnt.render(v, True, col), (x, ry + 6))
             ry += 30
         return actions
 
     def _draw_settings_tab(self, lpos: Tuple[int, int]) -> List[Tuple[str, Callable[[], None]]]:
         vp = self.vp
         actions: List[Tuple[str, Callable[[], None]]] = []
-        vp.blit(self.font_h1.render("Ajustes de Mouse, Juego y Pantalla", True, TEXT), (30, 80))
+        vp.blit(self.font_h1.render("Ajustes de Laboratorio y Pantalla", True, TEXT), (30, 76))
 
-        for c in ((30, 122, 595, 556), (645, 122, 605, 556)):
-            vp.draw_rect(CARD, c, border_radius=12)
-            vp.draw_rect(BORDER, c, width=1, border_radius=12)
+        draw_card(vp, (30, 118, 595, 560), accent_top=ACCENT)
+        draw_card(vp, (645, 118, 605, 560), accent_top=BLUE)
 
-        vp.blit(self.font_h2.render("Mouse & Sensibilidad", True, ACCENT), (56, 142))
-        self.set_dpi_in.draw(vp, self.font_mono, self.font_sm)
-        self.set_sens_in.draw(vp, self.font_mono, self.font_sm)
+        # Left card: Sensitivity & Game profile
+        draw_section_header(vp, 54, 134, 546, "Sensibilidad y Perfil Activo", self.font_h2, ACCENT)
+        self.set_dpi_in.draw(vp, self.font_mono, self.font_xs, hover=self.set_dpi_in.rect.collidepoint(lpos))
+        self.set_sens_in.draw(vp, self.font_mono, self.font_xs, hover=self.set_sens_in.rect.collidepoint(lpos))
         if self.profile.game_id == "fortnite":
-            self.set_y_in.draw(vp, self.font_mono, self.font_sm)
-            self.set_ads_in.draw(vp, self.font_mono, self.font_sm)
-            self.set_scope_in.draw(vp, self.font_mono, self.font_sm)
-            base_game_y = 330
+            self.set_y_in.draw(vp, self.font_mono, self.font_xs, hover=self.set_y_in.rect.collidepoint(lpos))
+            self.set_ads_in.draw(vp, self.font_mono, self.font_xs, hover=self.set_ads_in.rect.collidepoint(lpos))
+            self.set_scope_in.draw(vp, self.font_mono, self.font_xs, hover=self.set_scope_in.rect.collidepoint(lpos))
+            base_game_y = 304
         else:
-            base_game_y = 266
+            base_game_y = 240
 
-        vp.blit(self.font_sm.render("Juego Base:", True, MUTED), (56, base_game_y))
-        gx, gy = 56, base_game_y + 22
+        vp.blit(self.font_sm.render("Juego Base", True, MUTED), (54, base_game_y))
+        gx, gy = 54, base_game_y + 24
         for gid, gspec in GAMES.items():
             sel = self.profile.game_id == gid
             b = Button(
                 pygame.Rect(gx, gy, 174, 34),
                 gspec.name,
-                bg=ACCENT_DARK if sel else CARD_ALT,
+                bg=ACCENT_DARK if sel else CARD_ELEV,
+                fg=TEXT if sel else MUTED,
                 border=ACCENT if sel else BORDER,
+                accent_bar=MINT if sel else None,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 actions.append((f"sg_{gid}", lambda g=gid: self._switch_active_game(g)))
-            gx += 184
+            gx += 186
             if gx > 470:
-                gx = 56
+                gx = 54
                 gy += 42
 
-        rc_label_y = gy + 8
-        vp.blit(self.font_sm.render("Rondas de Calibración Rápida:", True, MUTED), (56, rc_label_y))
-        rx = 56
+        rc_label_y = gy + 12
+        vp.blit(self.font_sm.render("Rondas de Calibración Rápida", True, MUTED), (54, rc_label_y))
+        rx = 54
         for rcount in (5, 7, 9):
             sel = self.profile.calibration_rounds == rcount
             b = Button(
-                pygame.Rect(rx, rc_label_y + 24, 114, 32),
+                pygame.Rect(rx, rc_label_y + 24, 118, 34),
                 f"{rcount} rondas",
-                bg=ACCENT_DARK if sel else CARD_ALT,
+                bg=ACCENT_DARK if sel else CARD_ELEV,
+                fg=TEXT if sel else MUTED,
                 border=ACCENT if sel else BORDER,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_sm, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 def set_rc(rc=rcount) -> None:
                     self.profile.calibration_rounds = rc
                     save_profile(self.profile)
                 actions.append((f"rc_{rcount}", set_rc))
-            rx += 124
+            rx += 128
 
         save_btn = Button(
-            pygame.Rect(56, 614, 545, 44),
+            pygame.Rect(54, 616, 546, 44),
             "Guardar DPI y Sensibilidad",
             bg=ACCENT_DARK,
             border=ACCENT,
+            accent_bar=MINT,
         )
-        save_btn.draw(vp, self.font_h2, save_btn.hit(lpos))
-        if save_btn.hit(lpos):
+        sb_h = save_btn.hit(lpos)
+        save_btn.draw(vp, self.font_card, hover=sb_h, pressed=sb_h and self._lmb_down)
+        if sb_h:
             actions.append(("save_settings", lambda: self._apply_inline_inputs(from_ai_tab=False)))
 
-        # Right card: Crosshair + Display/Resolution
-        vp.blit(self.font_h2.render("Mira (Crosshair) & Pantalla", True, BLUE), (668, 142))
-        pr_rect = vp.rect(668, 174, 558, 126)
-        vp.draw_rect((16, 21, 30), (668, 174, 558, 126), border_radius=10)
-        vp.draw_rect(BORDER, (668, 174, 558, 126), width=1, border_radius=10)
+        # Right card: Crosshair preview + Audio + Display
+        draw_section_header(vp, 668, 134, 558, "Mira Personalizada (Crosshair)", self.font_h2, BLUE)
+        pr_rect = vp.rect(668, 174, 558, 122)
+        vp.draw_rect(BG, (668, 174, 558, 122), border_radius=10)
+        vp.draw_rect(BORDER, (668, 174, 558, 122), width=1, border_radius=10)
 
         prev_r = RangeRenderer3D(pr_rect.w, pr_rect.h)
         prev_surf = pygame.Surface((pr_rect.w, pr_rect.h))
-        prev_surf.fill((22, 28, 40))
+        prev_surf.fill(BG)
+        # Subtle range grid lines inside crosshair preview
+        pygame.draw.line(prev_surf, GRID_LINE, (0, pr_rect.h // 2), (pr_rect.w, pr_rect.h // 2), 1)
+        pygame.draw.line(prev_surf, GRID_LINE, (pr_rect.w // 2, 0), (pr_rect.w // 2, pr_rect.h), 1)
         pygame.draw.circle(
             prev_surf,
-            (255, 86, 108),
+            (225, 76, 96),
             (pr_rect.w // 2, pr_rect.h // 2),
             max(4, vp.s(11)),
         )
@@ -1550,62 +1627,71 @@ class AimSenseApp:
         for cname, rgb in colors:
             sel = self.profile.crosshair_color == rgb
             b = Button(
-                pygame.Rect(cx, 314, 102, 30),
+                pygame.Rect(cx, 308, 104, 30),
                 cname,
-                bg=CARD_ALT,
-                fg=tuple(rgb),  # type: ignore[arg-type]
+                bg=CARD_ELEV if sel else BG_SEC,
+                fg=TEXT if sel else MUTED,
                 border=ACCENT if sel else BORDER,
+                dot_color=tuple(rgb),  # type: ignore[arg-type]
+                radius=7,
             )
-            b.draw(vp, self.font_sm, b.hit(lpos))
-            if b.hit(lpos):
+            bh = b.hit(lpos)
+            b.draw(vp, self.font_xs, hover=bh, pressed=bh and self._lmb_down)
+            if bh:
                 def set_col(col=rgb) -> None:
                     self.profile.crosshair_color = list(col)
                     save_profile(self.profile)
                 actions.append((f"col_{cname}", set_col))
-            cx += 112
+            cx += 113
 
         steppers = [
-            ("Largo", "crosshair_length", 2, 16, 360),
-            ("Gap (hueco)", "crosshair_gap", 0, 12, 398),
-            ("Grosor", "crosshair_thickness", 1, 5, 436),
+            ("Largo", "crosshair_length", 2, 16, 352),
+            ("Gap", "crosshair_gap", 0, 12, 388),
+            ("Grosor", "crosshair_thickness", 1, 5, 424),
         ]
         for label, attr, lo, hi, sy in steppers:
             val = getattr(self.profile, attr)
-            vp.blit(self.font_body.render(f"{label}: {val}", True, TEXT), (668, sy + 5))
-            minus_b = Button(pygame.Rect(850, sy, 42, 30), "-")
-            plus_b = Button(pygame.Rect(904, sy, 42, 30), "+")
-            minus_b.draw(vp, self.font_h2, minus_b.hit(lpos))
-            plus_b.draw(vp, self.font_h2, plus_b.hit(lpos))
-            if minus_b.hit(lpos):
+            vp.blit(self.font_sm.render(label, True, MUTED), (668, sy + 7))
+            vp.blit(self.font_mono.render(str(val), True, TEXT), (758, sy + 7))
+            minus_b = Button(pygame.Rect(822, sy, 42, 28), "-", bg=CARD_ELEV)
+            plus_b = Button(pygame.Rect(874, sy, 42, 28), "+", bg=CARD_ELEV)
+            mh, ph = minus_b.hit(lpos), plus_b.hit(lpos)
+            minus_b.draw(vp, self.font_h2, hover=mh, pressed=mh and self._lmb_down)
+            plus_b.draw(vp, self.font_h2, hover=ph, pressed=ph and self._lmb_down)
+            if mh:
                 def dec(a=attr, mn=lo) -> None:
                     setattr(self.profile, a, max(mn, getattr(self.profile, a) - 1))
                     save_profile(self.profile)
                 actions.append((f"dec_{attr}", dec))
-            if plus_b.hit(lpos):
+            if ph:
                 def inc(a=attr, mx=hi) -> None:
                     setattr(self.profile, a, min(mx, getattr(self.profile, a) + 1))
                     save_profile(self.profile)
                 actions.append((f"inc_{attr}", inc))
 
         dot_b = Button(
-            pygame.Rect(972, 360, 122, 34),
+            pygame.Rect(944, 352, 134, 36),
             f"Punto: {'SI' if self.profile.crosshair_dot else 'NO'}",
-            bg=ACCENT_DARK if self.profile.crosshair_dot else CARD_ALT,
+            bg=ACCENT_DARK if self.profile.crosshair_dot else CARD_ELEV,
+            fg=TEXT if self.profile.crosshair_dot else MUTED,
+            border=ACCENT if self.profile.crosshair_dot else BORDER,
         )
         snd_b = Button(
-            pygame.Rect(1102, 360, 124, 34),
+            pygame.Rect(1088, 352, 138, 36),
             f"Sonido: {'ON' if self.profile.sound_enabled else 'OFF'}",
-            bg=ACCENT_DARK if self.profile.sound_enabled else CARD_ALT,
+            bg=ACCENT_DARK if self.profile.sound_enabled else CARD_ELEV,
+            fg=TEXT if self.profile.sound_enabled else MUTED,
             border=ACCENT if self.profile.sound_enabled else BORDER,
         )
-        dot_b.draw(vp, self.font_sm, dot_b.hit(lpos))
-        snd_b.draw(vp, self.font_sm, snd_b.hit(lpos))
-        if dot_b.hit(lpos):
+        dh, sh = dot_b.hit(lpos), snd_b.hit(lpos)
+        dot_b.draw(vp, self.font_sm, hover=dh, pressed=dh and self._lmb_down)
+        snd_b.draw(vp, self.font_sm, hover=sh, pressed=sh and self._lmb_down)
+        if dh:
             def toggle_dot() -> None:
                 self.profile.crosshair_dot = not self.profile.crosshair_dot
                 save_profile(self.profile)
             actions.append(("toggle_dot", toggle_dot))
-        if snd_b.hit(lpos):
+        if sh:
             def toggle_sound() -> None:
                 self.profile.sound_enabled = not self.profile.sound_enabled
                 self.sound.enabled = self.profile.sound_enabled
@@ -1614,32 +1700,43 @@ class AimSenseApp:
                     self.sound.play("hit")
             actions.append(("toggle_sound", toggle_sound))
 
-        vp.draw_line(BORDER, (668, 482), (1226, 482), 1)
+        vp.blit(
+            self.font_xs.render("Audio táctico procedural (disparo, hit, headshot, recarga)", True, MUTED),
+            (944, 400),
+        )
+
+        # Display & Resolution Section
+        draw_section_header(vp, 668, 464, 558, "Pantalla y Resolución", self.font_h2, TEXT)
         cur_w, cur_h = self.screen.get_size()
         fs_b = Button(
-            pygame.Rect(668, 496, 558, 36),
+            pygame.Rect(668, 502, 558, 36),
             f"Modo: {'PANTALLA COMPLETA' if self.profile.fullscreen else 'VENTANA'} ({cur_w}x{cur_h}) — Pulsa F11",
-            bg=(30, 74, 122) if self.profile.fullscreen else CARD_ALT,
+            bg=BLUE_DARK if self.profile.fullscreen else CARD_ELEV,
+            fg=BLUE if self.profile.fullscreen else TEXT,
             border=BLUE if self.profile.fullscreen else BORDER,
         )
-        fs_b.draw(vp, self.font_sm, fs_b.hit(lpos))
-        if fs_b.hit(lpos):
+        fh = fs_b.hit(lpos)
+        fs_b.draw(vp, self.font_sm, hover=fh, pressed=fh and self._lmb_down)
+        if fh:
             actions.append(("toggle_fs", self._toggle_fullscreen))
 
-        vp.blit(self.font_sm.render("Resolución de pantalla:", True, MUTED), (668, 546))
-        rx, ry = 668, 572
+        vp.blit(self.font_xs.render("Resolución de pantalla (16:9 / 16:10)", True, MUTED), (668, 548))
+        rx, ry = 668, 570
         for res_id, res_lbl in RESOLUTIONS:
             sel = self.profile.resolution == res_id
             rb = Button(
                 pygame.Rect(rx, ry, 178, 34),
                 res_lbl,
-                bg=ACCENT_DARK if sel else CARD_ALT,
+                bg=ACCENT_DARK if sel else CARD_ELEV,
+                fg=TEXT if sel else MUTED,
                 border=ACCENT if sel else BORDER,
+                accent_bar=MINT if sel else None,
             )
-            rb.draw(vp, self.font_sm, rb.hit(lpos))
-            if rb.hit(lpos):
+            rh = rb.hit(lpos)
+            rb.draw(vp, self.font_sm, hover=rh, pressed=rh and self._lmb_down)
+            if rh:
                 actions.append((f"res_{res_id}", lambda r=res_id: self._set_resolution(r)))
-            rx += 188
+            rx += 189
             if rx > 1100:
                 rx = 668
                 ry += 42
@@ -1665,6 +1762,8 @@ class AimSenseApp:
         ]
         while running:
             lpos = self.vp.to_logical(pygame.mouse.get_pos())
+            self._lmb_down = bool(pygame.mouse.get_pressed()[0])
+            self._pending_tooltip = None
             self.screen.fill(BG)
 
             nav_buttons = self._draw_header(lpos)
@@ -1682,8 +1781,16 @@ class AimSenseApp:
                 click_actions = self._draw_settings_tab(lpos)
 
             if self.status_msg:
-                st_lbl = self.font_sm.render(self.status_msg, True, ACCENT)
-                self.vp.blit(st_lbl, (30, LOGICAL_H - 28))
+                st_lbl = self.font_xs.render(self.status_msg, True, MINT)
+                stw = self.vp.tw(st_lbl) + 28
+                self.vp.draw_rect(ACCENT_DARK, (30, LOGICAL_H - 32, min(1220.0, stw), 24), border_radius=12)
+                self.vp.draw_rect(ACCENT, (30, LOGICAL_H - 32, min(1220.0, stw), 24), width=1, border_radius=12)
+                self.vp.draw_circle(MINT, (44, LOGICAL_H - 20), 3.5)
+                self.vp.blit(st_lbl, (54, LOGICAL_H - 27))
+
+            if self._pending_tooltip is not None:
+                tt_txt, tt_pt = self._pending_tooltip
+                draw_tooltip(self.vp, tt_txt, tt_pt, self.font_xs)
 
             for ev in pygame.event.get():
                 if ev.type == pygame.QUIT:

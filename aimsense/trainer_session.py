@@ -83,10 +83,11 @@ def run_fps_round(
         aim_mode=effective_mode,
     )
 
-    font_lg = pygame.font.SysFont("Segoe UI", 34, bold=True)
-    font_md = pygame.font.SysFont("Segoe UI", 20, bold=True)
-    font_sm = pygame.font.SysFont("Segoe UI", 16)
-    font_xs = pygame.font.SysFont("Consolas", 14)
+    sc = max(0.75, min(1.6, h / 720.0))
+    font_lg = pygame.font.SysFont("Segoe UI", max(22, int(round(32 * sc))), bold=True)
+    font_md = pygame.font.SysFont("Segoe UI", max(14, int(round(19 * sc))), bold=True)
+    font_sm = pygame.font.SysFont("Segoe UI", max(12, int(round(14 * sc))))
+    font_xs = pygame.font.SysFont("Consolas", max(11, int(round(13 * sc))))
 
     dpc = deg_per_count(cm_per_360, dpi)
     game_sens = format_sens(cm360_to_sens(cm_per_360, dpi, game_id), game_id)
@@ -120,34 +121,40 @@ def run_fps_round(
                 font_xs,
             )
             overlay = pygame.Surface((w, h), pygame.SRCALPHA)
-            overlay.fill((10, 14, 22, 145))
+            overlay.fill((11, 16, 24, 175))
             screen.blit(overlay, (0, 0))
 
-            title = font_lg.render(round_banner or spec.name, True, (240, 246, 255))
-            screen.blit(title, (w // 2 - title.get_width() // 2, h // 2 - 120))
+            cw, ch_box = min(w - 40, int(round(680 * sc))), int(round(270 * sc))
+            cx, cy_box = w // 2 - cw // 2, h // 2 - ch_box // 2
+            pygame.draw.rect(screen, (23, 35, 51), (cx, cy_box, cw, ch_box), border_radius=12)
+            pygame.draw.rect(screen, (41, 59, 80), (cx, cy_box, cw, ch_box), width=1, border_radius=12)
+            pygame.draw.line(screen, (0, 200, 150), (cx + 16, cy_box + 1), (cx + cw - 16, cy_box + 1), 2)
+
+            title = font_lg.render(round_banner or spec.name, True, (234, 241, 250))
+            screen.blit(title, (w // 2 - title.get_width() // 2, cy_box + int(24 * sc)))
 
             sens_txt = font_md.render(
-                f"Sensibilidad: {cm_per_360:.1f} cm/360  |  {game_spec.name}: {game_sens} @ {int(dpi)} DPI",
+                f"{cm_per_360:.1f} cm/360   ·   {game_spec.name}: {game_sens} @ {int(dpi)} DPI",
                 True,
-                (0, 235, 175),
+                (0, 200, 150),
             )
-            screen.blit(sens_txt, (w // 2 - sens_txt.get_width() // 2, h // 2 - 72))
+            screen.blit(sens_txt, (w // 2 - sens_txt.get_width() // 2, cy_box + int(72 * sc)))
 
             mech_spec = MECHANICS_MODES.get(chosen_mech, MECHANICS_MODES["full"])
-            sub_info = f"Dificultad: {diff_spec.name}  |  Arma: {weapon.spec.name}  |  Regla: {mech_spec.name}"
-            sub_lbl = font_sm.render(sub_info, True, (130, 195, 255))
-            screen.blit(sub_lbl, (w // 2 - sub_lbl.get_width() // 2, h // 2 - 38))
+            sub_info = f"Dificultad: {diff_spec.name}   |   Arma: {weapon.spec.name}   |   Regla: {mech_spec.name}"
+            sub_lbl = font_sm.render(sub_info, True, (56, 165, 255))
+            screen.blit(sub_lbl, (w // 2 - sub_lbl.get_width() // 2, cy_box + int(106 * sc)))
 
             if rationale:
-                rat = font_sm.render(rationale, True, (185, 200, 224))
-                screen.blit(rat, (w // 2 - rat.get_width() // 2, h // 2 - 6))
+                rat = font_sm.render(rationale, True, (147, 164, 185))
+                screen.blit(rat, (w // 2 - rat.get_width() // 2, cy_box + int(134 * sc)))
 
             rem = max(1, math.ceil(countdown_s - elapsed_cd))
-            cd_txt = font_lg.render(f"Prepárate... {rem}", True, (255, 210, 90))
-            screen.blit(cd_txt, (w // 2 - cd_txt.get_width() // 2, h // 2 + 34))
+            cd_txt = font_lg.render(f"Prepárate... {rem}", True, (244, 190, 85))
+            screen.blit(cd_txt, (w // 2 - cd_txt.get_width() // 2, cy_box + int(174 * sc)))
 
-            esc_txt = font_xs.render("Pulsa ESC para pausar/salir  |  R para recargar", True, (145, 160, 185))
-            screen.blit(esc_txt, (w // 2 - esc_txt.get_width() // 2, h // 2 + 92))
+            esc_txt = font_xs.render("ESC: Pausa / Salir   ·   R: Recargar", True, (147, 164, 185))
+            screen.blit(esc_txt, (w // 2 - esc_txt.get_width() // 2, cy_box + int(228 * sc)))
             pygame.display.flip()
 
         now_s = 0.0
@@ -184,12 +191,17 @@ def run_fps_round(
             if paused:
                 pygame.mouse.get_rel()
                 overlay = pygame.Surface((w, h), pygame.SRCALPHA)
-                overlay.fill((10, 14, 22, 175))
+                overlay.fill((11, 16, 24, 185))
                 screen.blit(overlay, (0, 0))
-                p_lbl = font_lg.render("PAUSA", True, (240, 246, 255))
-                screen.blit(p_lbl, (w // 2 - p_lbl.get_width() // 2, h // 2 - 60))
-                h1 = font_sm.render("ESC o R: Continuar   |   Q: Salir al menú", True, (190, 205, 225))
-                screen.blit(h1, (w // 2 - h1.get_width() // 2, h // 2))
+                pw_box, ph_box = int(round(440 * sc)), int(round(146 * sc))
+                px_box, py_box = w // 2 - pw_box // 2, h // 2 - ph_box // 2
+                pygame.draw.rect(screen, (23, 35, 51), (px_box, py_box, pw_box, ph_box), border_radius=12)
+                pygame.draw.rect(screen, (41, 59, 80), (px_box, py_box, pw_box, ph_box), width=1, border_radius=12)
+                pygame.draw.line(screen, (56, 165, 255), (px_box + 16, py_box + 1), (px_box + pw_box - 16, py_box + 1), 2)
+                p_lbl = font_lg.render("PAUSA", True, (234, 241, 250))
+                screen.blit(p_lbl, (w // 2 - p_lbl.get_width() // 2, py_box + int(28 * sc)))
+                h1 = font_sm.render("ESC o R: Continuar   ·   Q: Salir al menú", True, (147, 164, 185))
+                screen.blit(h1, (w // 2 - h1.get_width() // 2, py_box + int(86 * sc)))
                 pygame.display.flip()
                 continue
 
@@ -342,54 +354,76 @@ def run_fps_round(
             if active_mode == "scope":
                 pygame.draw.circle(screen, (60, 88, 125), (w // 2, h // 2), min(w, h) // 3, 2)
 
-            # Top HUD bar
-            hud_bg = pygame.Surface((w, 48), pygame.SRCALPHA)
-            hud_bg.fill((12, 16, 24, 190))
+            # Top tactical HUD bar
+            hud_h = max(44, int(round(50 * sc)))
+            hud_bg = pygame.Surface((w, hud_h), pygame.SRCALPHA)
+            hud_bg.fill((11, 16, 24, 205))
             screen.blit(hud_bg, (0, 0))
+            pygame.draw.line(screen, (41, 59, 80), (0, hud_h), (w, hud_h), 1)
+            rem_s = max(0.0, duration_s - now_s)
+            prog_w = int(round(w * (rem_s / max(0.1, duration_s))))
+            pygame.draw.line(screen, (0, 200, 150), (0, hud_h - 1), (prog_w, hud_h - 1), 2)
 
             mode_tag = (
                 f"MIRA {scope_multiplier_pct:.0f}%"
                 if active_mode == "scope"
                 else (f"ADS {ads_multiplier_pct:.0f}%" if active_mode == "ads" else "HIPFIRE")
             )
-            rem_s = max(0.0, duration_s - now_s)
             if spec.is_continuous_track:
                 acc = (
                     (tracker._track_hits / tracker._track_frames * 100.0)
                     if tracker._track_frames
                     else 100.0
                 )
-                right_str = f"[{mode_tag}]  En objetivo: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
+                right_str = f"[{mode_tag}]   En objetivo: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
             else:
                 acc = (tracker.total_hits / tracker.total_shots * 100.0) if tracker.total_shots else 100.0
-                right_str = f"[{mode_tag}]  Bajas: {len([e for e in tracker.engagements if e.hit])}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360"
-            left_hud = font_md.render(
-                f"{round_banner or spec.name}   |   {rem_s:04.1f}s", True, (240, 246, 255)
-            )
-            right_hud = font_sm.render(right_str, True, (0, 235, 175))
-            screen.blit(left_hud, (18, 11))
-            screen.blit(right_hud, (w - right_hud.get_width() - 18, 14))
+                kills = len([e for e in tracker.engagements if e.hit])
+                right_str = f"[{mode_tag}]   Bajas: {kills}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360"
+            left_hud = font_md.render(f"{round_banner or spec.name}", True, (234, 241, 250))
+            time_hud = font_md.render(f"{rem_s:04.1f}s", True, (0, 200, 150))
+            right_hud = font_sm.render(right_str, True, (147, 164, 185))
+            screen.blit(left_hud, (18, (hud_h - left_hud.get_height()) // 2))
+            screen.blit(time_hud, (18 + left_hud.get_width() + 18, (hud_h - time_hud.get_height()) // 2))
+            screen.blit(right_hud, (w - right_hud.get_width() - 18, (hud_h - right_hud.get_height()) // 2))
 
-            # Bottom-right Weapon / Ammo / Mechanics HUD
-            w_box = pygame.Surface((330, 58), pygame.SRCALPHA)
-            w_box.fill((12, 16, 24, 195))
-            screen.blit(w_box, (w - 348, h - 74))
+            # Bottom-right Weapon / Ammo / Mechanics HUD panel
+            wb_w = int(round(346 * sc))
+            wb_h = int(round(68 * sc))
+            wb_x = w - wb_w - 18
+            wb_y = h - wb_h - 16
+            w_box = pygame.Surface((wb_w, wb_h), pygame.SRCALPHA)
+            w_box.fill((11, 16, 24, 210))
+            screen.blit(w_box, (wb_x, wb_y))
+            pygame.draw.rect(screen, (41, 59, 80), (wb_x, wb_y, wb_w, wb_h), 1, border_radius=8)
+            accent_bar_col = (244, 190, 85) if weapon.is_reloading else (0, 200, 150)
+            pygame.draw.line(screen, accent_bar_col, (wb_x + 1, wb_y + 8), (wb_x + 1, wb_y + wb_h - 8), 2)
+
             if spec.is_continuous_track:
                 w_line1 = "TRACKING PURO — NO DISPARE"
                 w_line2 = f"Dificultad: {diff_spec.name}"
+                ammo_frac = 1.0
             elif weapon.is_reloading:
                 w_line1 = f"{weapon.spec.name} — RECARGANDO ({weapon.reloading_left:.1f}s)"
                 w_line2 = "Espera a completar la recarga..."
+                ammo_frac = 0.0
             elif weapon.use_ammo:
                 w_line1 = f"{weapon.spec.name}   |   {weapon.ammo}/{weapon.spec.mag_size}"
                 w_line2 = f"{diff_spec.name} · {MECHANICS_MODES[chosen_mech].name} · [R] Recargar"
+                ammo_frac = weapon.ammo / max(1, weapon.spec.mag_size)
             else:
                 w_line1 = f"{weapon.spec.name}   |   Infinita"
                 w_line2 = f"{diff_spec.name} · {MECHANICS_MODES[chosen_mech].name}"
+                ammo_frac = 1.0
 
-            l1_col = (255, 190, 75) if weapon.is_reloading else (240, 246, 255)
-            screen.blit(font_sm.render(w_line1, True, l1_col), (w - 336, h - 68))
-            screen.blit(font_xs.render(w_line2, True, (150, 170, 200)), (w - 336, h - 42))
+            l1_col = (244, 190, 85) if weapon.is_reloading else (234, 241, 250)
+            screen.blit(font_sm.render(w_line1, True, l1_col), (wb_x + 14, wb_y + int(9 * sc)))
+            screen.blit(font_xs.render(w_line2, True, (147, 164, 185)), (wb_x + 14, wb_y + int(31 * sc)))
+            bar_y = wb_y + wb_h - int(11 * sc)
+            bar_w = wb_w - 28
+            pygame.draw.rect(screen, (23, 35, 51), (wb_x + 14, bar_y, bar_w, 4), border_radius=2)
+            if ammo_frac > 0:
+                pygame.draw.rect(screen, accent_bar_col, (wb_x + 14, bar_y, max(4, int(bar_w * ammo_frac)), 4), border_radius=2)
 
             pygame.display.flip()
 
