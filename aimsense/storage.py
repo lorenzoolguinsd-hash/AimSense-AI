@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -17,10 +18,22 @@ if TYPE_CHECKING:
     from aimsense.optimizer import CalibrationResult
 
 
-if getattr(sys, "frozen", False):
-    DEFAULT_DATA_DIR = Path(sys.executable).resolve().parent / "data"
-else:
-    DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+def _resolve_data_dir() -> Path:
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        return base / "AimSenseLab"
+    return Path.home() / ".local" / "share" / "AimSenseLab"
+
+
+def _legacy_profile_candidates() -> List[Path]:
+    cands: List[Path] = []
+    if getattr(sys, "frozen", False):
+        cands.append(Path(sys.executable).resolve().parent / "data" / "profile.json")
+    cands.append(Path(__file__).resolve().parent.parent / "data" / "profile.json")
+    return cands
+
+
+DEFAULT_DATA_DIR = _resolve_data_dir()
 PROFILE_PATH = DEFAULT_DATA_DIR / "profile.json"
 
 
@@ -39,6 +52,7 @@ class UserProfile:
     crosshair_gap: int = 3
     crosshair_thickness: int = 2
     crosshair_dot: bool = True
+    fullscreen: bool = False
     sessions: List[Dict[str, Any]] = field(default_factory=list)
     calibrations: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -102,11 +116,23 @@ class UserProfile:
         )
 
 
-def load_profile(path: Path = PROFILE_PATH) -> UserProfile:
-    if not path.exists():
-        return UserProfile()
+def load_profile(path: Optional[Path] = None) -> UserProfile:
+    target = PROFILE_PATH if path is None else path
+    if not target.exists():
+        # Migrate legacy profile from executable/repo ./data/profile.json if available
+        if path is None:
+            for legacy in _legacy_profile_candidates():
+                if legacy.exists():
+                    try:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+                        break
+                    except Exception:
+                        pass
+        if not target.exists():
+            return UserProfile()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
         prof = UserProfile(
             game_id=data.get("game_id", "valorant"),
             dpi=float(data.get("dpi", 800.0)),
@@ -121,6 +147,7 @@ def load_profile(path: Path = PROFILE_PATH) -> UserProfile:
             crosshair_gap=int(data.get("crosshair_gap", 3)),
             crosshair_thickness=int(data.get("crosshair_thickness", 2)),
             crosshair_dot=bool(data.get("crosshair_dot", True)),
+            fullscreen=bool(data.get("fullscreen", False)),
             sessions=list(data.get("sessions", [])),
             calibrations=list(data.get("calibrations", [])),
         )
@@ -129,13 +156,14 @@ def load_profile(path: Path = PROFILE_PATH) -> UserProfile:
         return UserProfile()
 
 
-def save_profile(profile: UserProfile, path: Path = PROFILE_PATH) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(profile), indent=2, ensure_ascii=False), encoding="utf-8")
+def save_profile(profile: UserProfile, path: Optional[Path] = None) -> None:
+    target = PROFILE_PATH if path is None else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(asdict(profile), indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def append_training_session(
-    profile: UserProfile, metrics: RoundMetrics, path: Path = PROFILE_PATH
+    profile: UserProfile, metrics: RoundMetrics, path: Optional[Path] = None
 ) -> None:
     entry = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
@@ -165,7 +193,7 @@ def append_calibration_record(
     baseline_cm: float,
     confidence_pct: float,
     best_score: float,
-    path: Path = PROFILE_PATH,
+    path: Optional[Path] = None,
 ) -> None:
     entry = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),

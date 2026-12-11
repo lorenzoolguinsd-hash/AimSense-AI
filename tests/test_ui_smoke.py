@@ -87,5 +87,18 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
         app._draw_train_tab(mpos)
         app.tab = "settings"
         app._draw_settings_tab(mpos)
+        app._toggle_fullscreen()
+        assert app.profile.fullscreen is True
+    finally:
+        pygame.quit()
+
+    # Re-open app from same profile path and verify all settings persisted
+    app2 = AimSenseApp()
+    try:
+        assert app2.profile.game_id == "fortnite"
+        assert app2.profile.dpi == 800.0
+        assert app2.profile.ads_multiplier_pct == 49.0
+        assert app2.profile.scope_multiplier_pct == 49.0
+        assert app2.profile.fullscreen is True
     finally:
         pygame.quit()

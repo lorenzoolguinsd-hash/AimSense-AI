@@ -164,7 +164,9 @@ class AimSenseApp:
         pygame.init()
         pygame.display.set_caption("AimSense Lab — Calibración Bayesiana & Entrenamiento Progresivo")
         self.width, self.height = 1220, 760
+        self.profile: UserProfile = load_profile()
         self.screen = pygame.display.set_mode((self.width, self.height))
+        self._apply_display_mode(self.profile.fullscreen)
         self.clock = pygame.time.Clock()
 
         self.font_h1 = pygame.font.SysFont("Segoe UI", 26, bold=True)
@@ -173,14 +175,15 @@ class AimSenseApp:
         self.font_sm = pygame.font.SysFont("Segoe UI", 13)
         self.font_mono = pygame.font.SysFont("Consolas", 15, bold=True)
 
-        self.profile: UserProfile = load_profile()
         self.tab: str = "ai"  # ai | train | converter | analytics | settings
         self.status_msg: str = ""
 
-        # Training state
-        self.selected_scenario: str = "micro_flick"
+        # Training state (matched to loaded game category)
+        init_cat = get_game(self.profile.game_id).category
+        init_scen = "pure_track" if init_cat == "tracking_br" else "micro_flick"
+        self.selected_scenario: str = init_scen
         self.selected_difficulty: str = "medium"
-        self.selected_weapon: str = SCENARIOS["micro_flick"].default_weapon
+        self.selected_weapon: str = SCENARIOS[init_scen].default_weapon
         self.selected_mechanics: str = DIFFICULTIES["medium"].default_mechanics
         self.train_duration_s: float = 45.0
         self.last_round_metrics: Optional[RoundMetrics] = None
@@ -275,7 +278,34 @@ class AimSenseApp:
         self.ai_ads_in.text = f"{self.profile.ads_multiplier_pct:.1f}"
         self.ai_scope_in.text = f"{self.profile.scope_multiplier_pct:.1f}"
 
-    def _apply_inline_inputs(self, from_ai_tab: bool) -> bool:
+    def _apply_display_mode(self, fullscreen: bool) -> None:
+        """Switch cleanly between 1220x760 windowed and hardware-scaled fullscreen."""
+        is_dummy = os.environ.get("SDL_VIDEODRIVER") == "dummy"
+        if fullscreen and not is_dummy:
+            try:
+                self.screen = pygame.display.set_mode(
+                    (self.width, self.height), pygame.FULLSCREEN | pygame.SCALED
+                )
+            except pygame.error:
+                self.screen = pygame.display.set_mode((self.width, self.height), pygame.FULLSCREEN)
+        else:
+            flags = 0 if is_dummy else pygame.SCALED
+            try:
+                self.screen = pygame.display.set_mode((self.width, self.height), flags)
+            except pygame.error:
+                self.screen = pygame.display.set_mode((self.width, self.height))
+
+    def _toggle_fullscreen(self) -> None:
+        self.profile.fullscreen = not self.profile.fullscreen
+        self._apply_display_mode(self.profile.fullscreen)
+        save_profile(self.profile)
+        self.status_msg = (
+            "Modo Pantalla Completa activado (F11 para salir)"
+            if self.profile.fullscreen
+            else "Modo Ventana activado (F11 para pantalla completa)"
+        )
+
+    def _apply_inline_inputs(self, from_ai_tab: bool, quiet: bool = False) -> bool:
         """Validate and save DPI + sensitivity (plus Fortnite Y/ADS/Scope if applicable)."""
         dpi_inp = self.ai_dpi_in if from_ai_tab else self.set_dpi_in
         x_inp = self.ai_x_in if from_ai_tab else self.set_sens_in
@@ -286,7 +316,8 @@ class AimSenseApp:
         d = dpi_inp.parse()
         sx = x_inp.parse()
         if not d or not sx:
-            self.status_msg = "Revisa que DPI y sensibilidad X sean números válidos."
+            if not quiet:
+                self.status_msg = "Revisa que DPI y sensibilidad X sean números válidos."
             return False
         self.profile.dpi = d
         if self.profile.game_id == "fortnite":
@@ -294,14 +325,16 @@ class AimSenseApp:
             ads = ads_inp.parse()
             scp = scope_inp.parse()
             if not sy or not ads or not scp:
-                self.status_msg = "Revisa los 4 valores de Fortnite (X, Y, Objetivo, Mira)."
+                if not quiet:
+                    self.status_msg = "Revisa los 4 valores de Fortnite (X, Y, Objetivo, Mira)."
                 return False
             self.profile.set_fortnite_four(sx, sy, ads, scp)
         else:
             self.profile.set_from_game_sens(sx)
         save_profile(self.profile)
         self._sync_inputs_from_profile()
-        self.status_msg = f"Perfil guardado: {int(d)} DPI | {self.profile.cm_per_360:.1f} cm/360"
+        if not quiet:
+            self.status_msg = f"Perfil guardado: {int(d)} DPI | {self.profile.cm_per_360:.1f} cm/360"
         return True
 
     def _switch_active_game(self, new_game_id: str) -> None:
@@ -341,19 +374,29 @@ class AimSenseApp:
             ("settings", "Ajustes"),
         ]
         buttons: List[Tuple[str, Button]] = []
-        tx = 225
+        tx = 196
         for tid, label in tabs:
             active = self.tab == tid
             btn = Button(
-                pygame.Rect(tx, 14, 132, 36),
+                pygame.Rect(tx, 14, 118, 36),
                 label,
                 bg=ACCENT_DARK if active else CARD,
                 fg=(255, 255, 255) if active else MUTED,
                 border=ACCENT if active else BORDER,
             )
-            btn.draw(self.screen, self.font_body, hover=btn.hit(mouse_pos))
+            btn.draw(self.screen, self.font_sm, hover=btn.hit(mouse_pos))
             buttons.append((tid, btn))
-            tx += 142
+            tx += 124
+
+        fs_btn = Button(
+            pygame.Rect(tx + 4, 14, 72, 36),
+            "Ventana" if self.profile.fullscreen else "Full F11",
+            bg=CARD_ALT,
+            fg=BLUE,
+            border=BLUE if self.profile.fullscreen else BORDER,
+        )
+        fs_btn.draw(self.screen, self.font_sm, hover=fs_btn.hit(mouse_pos))
+        buttons.append(("__fullscreen__", fs_btn))
 
         # Active sens badge on right
         gspec = get_game(self.profile.game_id)
@@ -1316,6 +1359,16 @@ class AimSenseApp:
                 save_profile(self.profile)
             actions.append(("toggle_dot", toggle_dot))
 
+        fs_b = Button(
+            pygame.Rect(648, 642, 512, 36),
+            f"Modo de Pantalla: {'PANTALLA COMPLETA (F11)' if self.profile.fullscreen else 'VENTANA 1220x760 (F11 para Pantalla Completa)'}",
+            bg=(30, 74, 122) if self.profile.fullscreen else CARD_ALT,
+            border=BLUE if self.profile.fullscreen else BORDER,
+        )
+        fs_b.draw(self.screen, self.font_sm, fs_b.hit(mpos))
+        if fs_b.hit(mpos):
+            actions.append(("toggle_fs", self._toggle_fullscreen))
+
         return actions
 
     def run(self) -> None:
@@ -1359,10 +1412,24 @@ class AimSenseApp:
 
             for ev in pygame.event.get():
                 if ev.type == pygame.QUIT:
+                    if self.tab == "ai" and self.last_calibration is None:
+                        self._apply_inline_inputs(from_ai_tab=True, quiet=True)
+                    elif self.tab == "settings":
+                        self._apply_inline_inputs(from_ai_tab=False, quiet=True)
+                    save_profile(self.profile)
                     running = False
                 elif ev.type == pygame.KEYDOWN:
+                    if ev.key == pygame.K_F11 or (
+                        ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER) and (ev.mod & pygame.KMOD_ALT)
+                    ):
+                        self._toggle_fullscreen()
+                        continue
+                    entered = False
                     for inp in inputs:
-                        inp.handle_key(ev)
+                        if inp.handle_key(ev) is not None:
+                            entered = True
+                    if entered and self.tab in ("ai", "settings"):
+                        self._apply_inline_inputs(from_ai_tab=(self.tab == "ai"), quiet=False)
                 elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     # Focus text inputs if visible on current tab
                     if self.tab == "converter":
@@ -1378,6 +1445,13 @@ class AimSenseApp:
 
                     for tid, btn in nav_buttons:
                         if btn.hit(mpos):
+                            if tid == "__fullscreen__":
+                                self._toggle_fullscreen()
+                                break
+                            if self.tab == "ai" and self.last_calibration is None:
+                                self._apply_inline_inputs(from_ai_tab=True, quiet=True)
+                            elif self.tab == "settings":
+                                self._apply_inline_inputs(from_ai_tab=False, quiet=True)
                             self.tab = tid
                             self.status_msg = ""
                             break
