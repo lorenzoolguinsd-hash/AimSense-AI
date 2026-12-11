@@ -36,6 +36,10 @@ class RoundObservation:
     undershoot_rate: float
     path_efficiency: float
     jitter_index: float
+    aim_mode: str = "hipfire"
+    avg_err_x_deg: float = 0.0
+    avg_err_y_deg: float = 0.0
+    y_overshoot_rate: float = 0.0
 
 
 @dataclass
@@ -52,6 +56,9 @@ class CalibrationResult:
     observations: List[RoundObservation]
     diagnosis_lines: List[str]
     training_tips: List[str]
+    recommended_y_ratio: float = 1.0
+    recommended_ads_pct: float = 49.0
+    recommended_scope_pct: float = 49.0
 
 
 class SensitivityOptimizer:
@@ -64,10 +71,16 @@ class SensitivityOptimizer:
         min_cm: Optional[float] = None,
         max_cm: Optional[float] = None,
         game_id: str = "valorant",
+        y_axis_ratio: float = 1.0,
+        ads_multiplier_pct: float = 49.0,
+        scope_multiplier_pct: float = 49.0,
     ) -> None:
         self.game_id = game_id
         self.game_category = get_game(game_id).category
         self.base_cm_360 = float(np.clip(base_cm_360, 12.0, 95.0))
+        self.y_axis_ratio = float(np.clip(y_axis_ratio, 0.25, 2.5))
+        self.ads_multiplier_pct = float(np.clip(ads_multiplier_pct, 10.0, 150.0))
+        self.scope_multiplier_pct = float(np.clip(scope_multiplier_pct, 10.0, 150.0))
         self.total_rounds = max(5, min(12, total_rounds))
 
         if self.game_category == "tracking_br":
@@ -87,18 +100,18 @@ class SensitivityOptimizer:
 
         self.observations: List[RoundObservation] = []
         if self.game_category == "tracking_br":
-            # Rotation tailored for Fortnite / Apex / Overwatch 2 (close box/shotgun + 3D tracking + wide turns)
+            # Rotation tailored for Fortnite / Apex / OW2: Box-Fight (X/Y) + Tracking (ADS) + Wide + Scope
             self._scenario_schedule = [
                 "close_box",
                 "smooth_track",
                 "wide_flick",
-                "strafe_peek",
-                "smooth_track",
-                "close_box",
-                "wide_flick",
+                "scope_precision",
                 "smooth_track",
                 "close_box",
                 "strafe_peek",
+                "smooth_track",
+                "scope_precision",
+                "close_box",
                 "wide_flick",
                 "smooth_track",
             ]
@@ -145,6 +158,10 @@ class SensitivityOptimizer:
             undershoot_rate=metrics.undershoot_rate,
             path_efficiency=metrics.avg_path_efficiency,
             jitter_index=metrics.jitter_index,
+            aim_mode=metrics.aim_mode,
+            avg_err_x_deg=metrics.avg_err_x_deg,
+            avg_err_y_deg=metrics.avg_err_y_deg,
+            y_overshoot_rate=metrics.y_overshoot_rate,
         )
         self.observations.append(obs)
         return obs
@@ -359,12 +376,49 @@ class SensitivityOptimizer:
             f"({best_obs.accuracy_pct:.1f}% precisión, {best_obs.path_efficiency*100:.0f}% control/eficiencia de trazo)."
         )
 
+        # Player-personalized Y-axis, ADS (Targeting), and Scope optimization
+        rec_y_ratio = self.y_axis_ratio
+        vertical_obs = [o for o in self.observations if o.avg_err_y_deg > 0.05]
+        if vertical_obs:
+            avg_x_e = sum(o.avg_err_x_deg for o in vertical_obs) / len(vertical_obs)
+            avg_y_e = sum(o.avg_err_y_deg for o in vertical_obs) / len(vertical_obs)
+            avg_y_ov = sum(o.y_overshoot_rate for o in vertical_obs) / len(vertical_obs)
+            if avg_y_ov > 0.34 and avg_y_e > avg_x_e * 1.15:
+                rec_y_ratio = round(float(np.clip(self.y_axis_ratio * 0.90, 0.70, 1.15)), 3)
+            elif self.y_axis_ratio < 0.96 and avg_y_e > avg_x_e * 1.18 and avg_y_ov < 0.16:
+                rec_y_ratio = round(float(np.clip(self.y_axis_ratio * 1.08, 0.70, 1.0)), 3)
+
+        # Compute personalized ADS (Targeting %) based on base ADS physical cm/360 & tracking bias
+        base_ads_cm = self.base_cm_360 / max(0.1, self.ads_multiplier_pct / 100.0)
+        ads_obs = [o for o in self.observations if o.scenario_id == "smooth_track" or o.aim_mode == "ads"]
+        if ads_obs:
+            tr_bias = sum(o.overshoot_rate - o.undershoot_rate for o in ads_obs) / len(ads_obs)
+            # If player over-tracked -> increase ADS cm/360 (slower); if lagged -> decrease ADS cm/360 (faster)
+            target_ads_cm = base_ads_cm * (1.0 + float(np.clip(tr_bias * 0.25, -0.15, 0.18)))
+        else:
+            target_ads_cm = base_ads_cm
+        rec_ads_pct = round(float(np.clip((optimal_cm / max(8.0, target_ads_cm)) * 100.0, 22.0, 92.0)), 1)
+
+        # Compute personalized Scope % based on base Scope physical cm/360 & scope_precision bias
+        base_scope_cm = self.base_cm_360 / max(0.1, self.scope_multiplier_pct / 100.0)
+        scope_obs = [o for o in self.observations if o.scenario_id == "scope_precision" or o.aim_mode == "scope"]
+        if scope_obs:
+            sc_bias = sum(o.overshoot_rate - o.undershoot_rate for o in scope_obs) / len(scope_obs)
+            target_scope_cm = base_scope_cm * (1.0 + float(np.clip(sc_bias * 0.25, -0.15, 0.18)))
+        else:
+            target_scope_cm = base_scope_cm
+        rec_scope_pct = round(float(np.clip((optimal_cm / max(8.0, target_scope_cm)) * 100.0, 20.0, 90.0)), 1)
+
         if game_id == "fortnite":
-            # Recommend ADS Targeting % and Scope % for Fortnite based on optimal hipfire speed
-            ads_pct = 45.0 if optimal_cm < 27.0 else (52.0 if optimal_cm < 38.0 else 60.0)
-            scope_pct = round(ads_pct * 0.95, 0)
+            rec_y_pct = opt_sens * rec_y_ratio
+            y_note = (
+                "igual a X (1:1)"
+                if abs(rec_y_ratio - 1.0) < 0.02
+                else f"{rec_y_pct:.1f}% (ajuste Y/X={rec_y_ratio:.2f})"
+            )
             diagnosis.append(
-                f"Fortnite X/Y: {opt_sens:.1f}% | Recomendado Apuntado (ADS): {ads_pct:.0f}% y Mira (Scope): {scope_pct:.0f}% para control de AR/SMG."
+                f"Fortnite 4 valores óptimos -> Eje X: {opt_sens:.1f}% | Eje Y: {rec_y_pct:.1f}% ({y_note}) | "
+                f"Objetivo (ADS): {rec_ads_pct:.1f}% | Mira (Scope): {rec_scope_pct:.1f}%."
             )
 
         # Training tips based on game genre & weaknesses
@@ -403,4 +457,7 @@ class SensitivityOptimizer:
             observations=list(self.observations),
             diagnosis_lines=diagnosis,
             training_tips=tips,
+            recommended_y_ratio=rec_y_ratio,
+            recommended_ads_pct=rec_ads_pct,
+            recommended_scope_pct=rec_scope_pct,
         )

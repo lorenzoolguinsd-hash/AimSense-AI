@@ -55,16 +55,26 @@ def test_optimizer_converges_near_true_optimum():
 
 
 def test_fortnite_optimizer_uses_tracking_br_schedule_and_ads_advice():
-    opt = SensitivityOptimizer(base_cm_360=24.0, total_rounds=6, game_id="fortnite")
+    opt = SensitivityOptimizer(
+        base_cm_360=22.9,
+        total_rounds=6,
+        game_id="fortnite",
+        y_axis_ratio=1.0,
+        ads_multiplier_pct=49.0,
+        scope_multiplier_pct=49.0,
+    )
     seen_scenarios = []
     while not opt.is_complete:
         cand_cm, _ = opt.suggest_next_cm360()
         scen = opt.next_scenario()
         seen_scenarios.append(scen)
-        opt.record_round(_synthetic_round(cand_cm, true_opt=29.0))
+        opt.record_round(_synthetic_round(cand_cm, true_opt=28.0))
 
     assert "smooth_track" in seen_scenarios
     assert "close_box" in seen_scenarios
+    assert "scope_precision" in seen_scenarios
     res = opt.finalize(game_id="fortnite", dpi=800)
-    assert 24.0 <= res.optimal_cm_360 <= 35.0
-    assert any("Fortnite X/Y" in line and "ADS" in line for line in res.diagnosis_lines)
+    assert 22.0 <= res.optimal_cm_360 <= 35.0
+    assert 22.0 <= res.recommended_ads_pct <= 92.0
+    assert 20.0 <= res.recommended_scope_pct <= 90.0
+    assert any("Fortnite 4 valores" in line and "Objetivo (ADS)" in line for line in res.diagnosis_lines)

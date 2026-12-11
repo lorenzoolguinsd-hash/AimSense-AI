@@ -31,6 +31,10 @@ def run_fps_round(
     crosshair: CrosshairConfig,
     round_banner: str = "",
     rationale: str = "",
+    y_axis_ratio: float = 1.0,
+    ads_multiplier_pct: float = 100.0,
+    scope_multiplier_pct: float = 100.0,
+    aim_mode: str = "auto",
 ) -> Optional[RoundMetrics]:
     """
     Run one interactive 3D FPS round with raw relative mouse movement.
@@ -39,12 +43,25 @@ def run_fps_round(
     w, h = screen.get_size()
     spec = SCENARIOS.get(scenario_id, SCENARIOS["micro_flick"])
     game_spec = get_game(game_id)
-    renderer = RangeRenderer3D(w, h, hfov_deg=game_spec.default_hfov)
+    effective_mode = spec.aim_style if aim_mode == "auto" else aim_mode
+    base_hfov = game_spec.default_hfov
+    if effective_mode == "scope":
+        target_hfov = max(26.0, base_hfov * 0.45)
+        sens_scale = max(0.05, scope_multiplier_pct / 100.0)
+    elif effective_mode == "ads":
+        target_hfov = max(42.0, base_hfov * 0.72)
+        sens_scale = max(0.05, ads_multiplier_pct / 100.0)
+    else:
+        target_hfov = base_hfov
+        sens_scale = 1.0
+
+    renderer = RangeRenderer3D(w, h, hfov_deg=target_hfov)
     director = ScenarioDirector(scenario_id)
     tracker = TelemetryTracker(
         cm_per_360=cm_per_360,
         scenario_id=scenario_id,
         is_continuous_track=spec.is_continuous_track,
+        aim_mode=effective_mode,
     )
 
     font_lg = pygame.font.SysFont("Segoe UI", 34, bold=True)
@@ -181,9 +198,22 @@ def run_fps_round(
                 continue
 
             now_s += dt
+            # Allow holding Right Mouse Button to toggle ADS on hipfire scenarios
+            rmb_held = bool(pygame.mouse.get_pressed()[2])
+            if effective_mode == "hipfire" and rmb_held:
+                active_mode = "ads"
+                active_scale = max(0.05, ads_multiplier_pct / 100.0)
+                desired_hfov = max(42.0, base_hfov * 0.72)
+            else:
+                active_mode = effective_mode
+                active_scale = sens_scale
+                desired_hfov = target_hfov
+            if abs(renderer.hfov_deg - desired_hfov) > 0.25:
+                renderer.resize(w, h, hfov_deg=desired_hfov)
+
             dx, dy = pygame.mouse.get_rel()
-            cam_yaw += dx * dpc
-            cam_pitch = max(-85.0, min(85.0, cam_pitch - dy * dpc))
+            cam_yaw += dx * dpc * active_scale
+            cam_pitch = max(-85.0, min(85.0, cam_pitch - dy * dpc * active_scale * y_axis_ratio))
 
             spawned = director.update(dt, now_s)
             if spawned is not None and tracker._active_target_id is None:
@@ -232,11 +262,19 @@ def run_fps_round(
                 font_xs,
             )
 
+            if active_mode == "scope":
+                pygame.draw.circle(screen, (60, 88, 125), (w // 2, h // 2), min(w, h) // 3, 2)
+
             # Top HUD bar
             hud_bg = pygame.Surface((w, 48), pygame.SRCALPHA)
             hud_bg.fill((12, 16, 24, 190))
             screen.blit(hud_bg, (0, 0))
 
+            mode_tag = (
+                f"MIRA {scope_multiplier_pct:.0f}%"
+                if active_mode == "scope"
+                else (f"ADS {ads_multiplier_pct:.0f}%" if active_mode == "ads" else "HIPFIRE")
+            )
             rem_s = max(0.0, duration_s - now_s)
             if spec.is_continuous_track:
                 acc = (
@@ -244,10 +282,10 @@ def run_fps_round(
                     if tracker._track_frames
                     else 100.0
                 )
-                right_str = f"En objetivo: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
+                right_str = f"[{mode_tag}]  En objetivo: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
             else:
                 acc = (tracker.total_hits / tracker.total_shots * 100.0) if tracker.total_shots else 100.0
-                right_str = f"Hits: {tracker.total_hits}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
+                right_str = f"[{mode_tag}]  Hits: {tracker.total_hits}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
             left_hud = font_md.render(
                 f"{round_banner or spec.name}   |   {rem_s:04.1f}s", True, (240, 246, 255)
             )

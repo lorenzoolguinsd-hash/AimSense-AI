@@ -26,6 +26,9 @@ class UserProfile:
     game_id: str = "valorant"
     dpi: float = 800.0
     cm_per_360: float = 41.0  # ~0.398 Valorant @ 800 DPI
+    y_axis_ratio: float = 1.0  # Y/X ratio (1.0 = equal X and Y)
+    ads_multiplier_pct: float = 49.0  # Targeting / ADS multiplier (%)
+    scope_multiplier_pct: float = 49.0  # Scope multiplier (%)
     game_cm360_map: Dict[str, float] = field(default_factory=dict)
     calibration_rounds: int = 7
     crosshair_color: List[int] = field(default_factory=lambda: [0, 255, 170])
@@ -40,9 +43,39 @@ class UserProfile:
     def current_game_sens(self) -> float:
         return cm360_to_sens(self.cm_per_360, self.dpi, self.game_id)
 
+    @property
+    def current_y_sens(self) -> float:
+        return self.current_game_sens * self.y_axis_ratio
+
+    @property
+    def effective_ads_cm360(self) -> float:
+        mult = max(0.05, min(2.0, self.ads_multiplier_pct / 100.0))
+        return self.cm_per_360 / mult
+
+    @property
+    def effective_scope_cm360(self) -> float:
+        mult = max(0.05, min(2.0, self.scope_multiplier_pct / 100.0))
+        return self.cm_per_360 / mult
+
     def set_from_game_sens(self, sens: float) -> None:
         self.cm_per_360 = round(sens_to_cm360(sens, self.dpi, self.game_id), 2)
         self.game_cm360_map[self.game_id] = self.cm_per_360
+
+    def set_fortnite_four(
+        self,
+        x_pct: float,
+        y_pct: float,
+        targeting_pct: float,
+        scope_pct: float,
+    ) -> None:
+        """Apply all 4 Fortnite mouse sensitivity sliders (X%, Y%, Objetivo%, Mira%)."""
+        if x_pct <= 0 or y_pct <= 0 or targeting_pct <= 0 or scope_pct <= 0:
+            raise ValueError("Los 4 porcentajes de sensibilidad deben ser mayores a 0.")
+        self.cm_per_360 = round(sens_to_cm360(x_pct, self.dpi, "fortnite"), 2)
+        self.game_cm360_map["fortnite"] = self.cm_per_360
+        self.y_axis_ratio = round(max(0.2, min(3.0, y_pct / x_pct)), 4)
+        self.ads_multiplier_pct = round(max(5.0, min(200.0, targeting_pct)), 1)
+        self.scope_multiplier_pct = round(max(5.0, min(200.0, scope_pct)), 1)
 
     def switch_game(self, new_game_id: str) -> None:
         """Persist current game's cm/360 and switch to another game's saved cm/360."""
@@ -75,6 +108,9 @@ def load_profile(path: Path = PROFILE_PATH) -> UserProfile:
             game_id=data.get("game_id", "valorant"),
             dpi=float(data.get("dpi", 800.0)),
             cm_per_360=float(data.get("cm_per_360", 41.0)),
+            y_axis_ratio=float(data.get("y_axis_ratio", 1.0)),
+            ads_multiplier_pct=float(data.get("ads_multiplier_pct", 49.0)),
+            scope_multiplier_pct=float(data.get("scope_multiplier_pct", 49.0)),
             game_cm360_map={k: float(v) for k, v in data.get("game_cm360_map", {}).items()},
             calibration_rounds=int(data.get("calibration_rounds", 7)),
             crosshair_color=list(data.get("crosshair_color", [0, 255, 170])),

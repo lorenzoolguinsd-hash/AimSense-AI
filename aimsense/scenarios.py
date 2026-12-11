@@ -21,6 +21,7 @@ class ScenarioSpec:
     has_cover_pillars: bool
     is_continuous_track: bool = False
     recommended_for: str = "all"  # "all" | "tactical" | "tracking_br"
+    aim_style: str = "hipfire"  # "hipfire" | "ads" | "scope"
 
 
 SCENARIOS: dict[str, ScenarioSpec] = {
@@ -89,13 +90,26 @@ SCENARIOS: dict[str, ScenarioSpec] = {
         id="close_box",
         name="Box-Fight & Shotgun",
         subtitle="Corta distancia, saltos y flicks 3D",
-        description="Objetivos cercanos (6–10m) que saltan y cambian de altura rápido. Entrena flicks de escopeta y ángulos verticales.",
+        description="Objetivos cercanos (6–10m) que saltan y cambian de altura rápido. Entrena flicks de escopeta y eje Y.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=2,
         is_tracking=True,
         has_cover_pillars=False,
         recommended_for="tracking_br",
+    ),
+    "scope_precision": ScenarioSpec(
+        id="scope_precision",
+        name="Mira / Scope Lejana",
+        subtitle="Francotirador / Mira x2-x4",
+        description="Objetivos lejanos (28–38m) con zoom de mira. Entrena y evalúa tu 'Sensibilidad de la mira (%)'.",
+        default_duration_s=45.0,
+        calibration_duration_s=18.0,
+        max_active_targets=2,
+        is_tracking=False,
+        has_cover_pillars=False,
+        recommended_for="tracking_br",
+        aim_style="scope",
     ),
 }
 
@@ -254,6 +268,30 @@ class ScenarioDirector:
                 strafe_min_x=-4.6,
                 strafe_max_x=4.6,
                 strafe_timer=self.rng.uniform(0.35, 0.85),
+                spawn_time=now_s,
+            )
+
+        if sid == "scope_precision":
+            # Long-range targets (28-38m) for Scope sensitivity training
+            for _ in range(20):
+                z = self.rng.uniform(28.0, 38.0)
+                yaw_rad = math.radians(self.rng.uniform(-9.0, 9.0))
+                pitch_rad = math.radians(self.rng.uniform(-3.5, 4.0))
+                x = z * math.tan(yaw_rad)
+                y = 1.65 + z * math.tan(pitch_rad)
+                if all(math.hypot(x - t.x, y - t.y) > 0.9 for t in self.targets):
+                    break
+            return Target3D(
+                id=tid,
+                x=x,
+                y=y,
+                z=z,
+                head_radius=0.18,
+                body_radius=0.25,
+                vx=self.rng.choice([-1, 0, 1]) * self.rng.uniform(0.8, 1.8),
+                strafe_min_x=-5.5,
+                strafe_max_x=5.5,
+                strafe_timer=self.rng.uniform(0.8, 1.5),
                 spawn_time=now_s,
             )
 

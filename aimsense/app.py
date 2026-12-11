@@ -198,20 +198,102 @@ class AimSenseApp:
             "DPI destino",
         )
 
-        # Settings inputs
+        # Settings & quick AI-tab inputs
         self.set_dpi_in = NumericInput(
-            pygame.Rect(70, 210, 170, 36), str(int(self.profile.dpi)), "DPI del Mouse"
+            pygame.Rect(70, 210, 140, 36), str(int(self.profile.dpi)), "DPI del Mouse"
         )
         self.set_sens_in = NumericInput(
-            pygame.Rect(265, 210, 170, 36),
+            pygame.Rect(225, 210, 160, 36),
             format_sens_raw(self.profile.current_game_sens, self.profile.game_id),
-            f"Sensibilidad ({get_game(self.profile.game_id).name})",
+            f"Eje X ({get_game(self.profile.game_id).name})",
+        )
+        self.set_y_in = NumericInput(
+            pygame.Rect(400, 210, 160, 36),
+            format_sens_raw(self.profile.current_y_sens, self.profile.game_id),
+            "Eje Y (%)",
+        )
+        self.set_ads_in = NumericInput(
+            pygame.Rect(70, 276, 175, 36),
+            f"{self.profile.ads_multiplier_pct:.1f}",
+            "Sens. de objetivo (%)",
+        )
+        self.set_scope_in = NumericInput(
+            pygame.Rect(265, 276, 175, 36),
+            f"{self.profile.scope_multiplier_pct:.1f}",
+            "Sens. de la mira (%)",
+        )
+
+        # Quick inputs on AI tab (for Fortnite's 4 sliders + DPI)
+        self.ai_dpi_in = NumericInput(
+            pygame.Rect(642, 272, 110, 34), str(int(self.profile.dpi)), "DPI"
+        )
+        self.ai_x_in = NumericInput(
+            pygame.Rect(768, 272, 175, 34),
+            format_sens_raw(self.profile.current_game_sens, self.profile.game_id),
+            "Sens. eje X",
+        )
+        self.ai_y_in = NumericInput(
+            pygame.Rect(960, 272, 175, 34),
+            format_sens_raw(self.profile.current_y_sens, self.profile.game_id),
+            "Sens. eje Y (%)",
+        )
+        self.ai_ads_in = NumericInput(
+            pygame.Rect(642, 336, 170, 34),
+            f"{self.profile.ads_multiplier_pct:.1f}",
+            "Sens. objetivo (%)",
+        )
+        self.ai_scope_in = NumericInput(
+            pygame.Rect(828, 336, 170, 34),
+            f"{self.profile.scope_multiplier_pct:.1f}",
+            "Sens. de la mira (%)",
         )
 
     def _sync_inputs_from_profile(self) -> None:
+        gname = get_game(self.profile.game_id).name
+        x_raw = format_sens_raw(self.profile.current_game_sens, self.profile.game_id)
+        y_raw = format_sens_raw(self.profile.current_y_sens, self.profile.game_id)
         self.set_dpi_in.text = str(int(self.profile.dpi))
-        self.set_sens_in.text = format_sens_raw(self.profile.current_game_sens, self.profile.game_id)
-        self.set_sens_in.label = f"Sensibilidad ({get_game(self.profile.game_id).name})"
+        self.set_sens_in.text = x_raw
+        self.set_sens_in.label = f"Eje X ({gname})" if self.profile.game_id == "fortnite" else f"Sensibilidad ({gname})"
+        self.set_y_in.text = y_raw
+        self.set_ads_in.text = f"{self.profile.ads_multiplier_pct:.1f}"
+        self.set_scope_in.text = f"{self.profile.scope_multiplier_pct:.1f}"
+
+        self.ai_dpi_in.text = str(int(self.profile.dpi))
+        self.ai_x_in.text = x_raw
+        self.ai_x_in.label = "Eje X (%)" if self.profile.game_id == "fortnite" else f"Sensibilidad ({gname})"
+        self.ai_y_in.text = y_raw
+        self.ai_ads_in.text = f"{self.profile.ads_multiplier_pct:.1f}"
+        self.ai_scope_in.text = f"{self.profile.scope_multiplier_pct:.1f}"
+
+    def _apply_inline_inputs(self, from_ai_tab: bool) -> bool:
+        """Validate and save DPI + sensitivity (plus Fortnite Y/ADS/Scope if applicable)."""
+        dpi_inp = self.ai_dpi_in if from_ai_tab else self.set_dpi_in
+        x_inp = self.ai_x_in if from_ai_tab else self.set_sens_in
+        y_inp = self.ai_y_in if from_ai_tab else self.set_y_in
+        ads_inp = self.ai_ads_in if from_ai_tab else self.set_ads_in
+        scope_inp = self.ai_scope_in if from_ai_tab else self.set_scope_in
+
+        d = dpi_inp.parse()
+        sx = x_inp.parse()
+        if not d or not sx:
+            self.status_msg = "Revisa que DPI y sensibilidad X sean números válidos."
+            return False
+        self.profile.dpi = d
+        if self.profile.game_id == "fortnite":
+            sy = y_inp.parse()
+            ads = ads_inp.parse()
+            scp = scope_inp.parse()
+            if not sy or not ads or not scp:
+                self.status_msg = "Revisa los 4 valores de Fortnite (X, Y, Objetivo, Mira)."
+                return False
+            self.profile.set_fortnite_four(sx, sy, ads, scp)
+        else:
+            self.profile.set_from_game_sens(sx)
+        save_profile(self.profile)
+        self._sync_inputs_from_profile()
+        self.status_msg = f"Perfil guardado: {int(d)} DPI | {self.profile.cm_per_360:.1f} cm/360"
+        return True
 
     def _switch_active_game(self, new_game_id: str) -> None:
         self.profile.switch_game(new_game_id)
@@ -343,10 +425,15 @@ class AimSenseApp:
 
     def _run_ai_calibration_flow(self) -> None:
         """Execute the multi-round adaptive Bayesian calibration with inter-round feedback."""
+        # Auto-apply any edited values from the quick AI tab form before starting
+        self._apply_inline_inputs(from_ai_tab=True)
         opt = SensitivityOptimizer(
             base_cm_360=self.profile.cm_per_360,
             total_rounds=self.profile.calibration_rounds,
             game_id=self.profile.game_id,
+            y_axis_ratio=self.profile.y_axis_ratio,
+            ads_multiplier_pct=self.profile.ads_multiplier_pct,
+            scope_multiplier_pct=self.profile.scope_multiplier_pct,
         )
         game_spec = get_game(self.profile.game_id)
         crosshair = self.profile.to_crosshair()
@@ -357,6 +444,11 @@ class AimSenseApp:
             scen = SCENARIOS[scen_id]
             r_num = opt.current_round
             banner = f"Calibración IA — Ronda {r_num}/{opt.total_rounds}: {scen.name}"
+            round_aim_mode = (
+                "ads"
+                if (game_spec.category == "tracking_br" and scen_id == "smooth_track")
+                else "auto"
+            )
 
             metrics = run_fps_round(
                 self.screen,
@@ -369,6 +461,10 @@ class AimSenseApp:
                 crosshair=crosshair,
                 round_banner=banner,
                 rationale=rationale,
+                y_axis_ratio=self.profile.y_axis_ratio,
+                ads_multiplier_pct=self.profile.ads_multiplier_pct,
+                scope_multiplier_pct=self.profile.scope_multiplier_pct,
+                aim_mode=round_aim_mode,
             )
             if metrics is None:
                 self.status_msg = "Calibración cancelada."
@@ -514,13 +610,13 @@ class AimSenseApp:
             if start_btn.hit(mpos):
                 actions.append(("start_cal", self._run_ai_calibration_flow))
 
-            # Right card: Quick Game Switcher + Active Profile + Recent Calibrations
-            self.screen.blit(self.font_h2.render("Selecciona tu Juego", True, TEXT), (642, 112))
-            gx, gy = 642, 144
+            # Right card: Quick Game Switcher + Inline 4-value form + Recent Calibrations
+            self.screen.blit(self.font_h2.render("Selecciona tu Juego", True, TEXT), (642, 110))
+            gx, gy = 642, 140
             for gid, spec_g in GAMES.items():
                 sel = self.profile.game_id == gid
                 gb = Button(
-                    pygame.Rect(gx, gy, 168, 34),
+                    pygame.Rect(gx, gy, 168, 32),
                     spec_g.name,
                     bg=ACCENT_DARK if sel else CARD_ALT,
                     border=ACCENT if sel else BORDER,
@@ -531,32 +627,40 @@ class AimSenseApp:
                 gx += 178
                 if gx > 1050:
                     gx = 642
-                    gy += 42
+                    gy += 38
 
-            prof_lines = [
-                f"FOV del juego: {gspec.default_hfov}°   |   Categoría: {'Tracking / BR' if gspec.category == 'tracking_br' else 'FPS Táctico'}",
-                f"Mouse: {int(self.profile.dpi)} DPI   |   Sensibilidad: {format_sens(self.profile.current_game_sens, self.profile.game_id)} ({self.profile.cm_per_360:.1f} cm/360)",
-                f"eDPI: {compute_edpi(self.profile.current_game_sens, self.profile.dpi):.0f}",
-            ]
-            py = 240
-            for ln in prof_lines:
-                self.screen.blit(self.font_sm.render(ln, True, MUTED), (642, py))
-                py += 24
+            pygame.draw.line(self.screen, BORDER, (640, 224), (1165, 224), 1)
+            form_title = (
+                "Tus 4 Datos de Fortnite (igual que en Ajustes del juego)"
+                if self.profile.game_id == "fortnite"
+                else f"Configuración Actual ({gspec.name} · {self.profile.cm_per_360:.1f} cm/360)"
+            )
+            self.screen.blit(self.font_sm.render(form_title, True, ACCENT), (642, 230))
+            self.ai_dpi_in.draw(self.screen, self.font_mono, self.font_sm)
+            self.ai_x_in.draw(self.screen, self.font_mono, self.font_sm)
+            if self.profile.game_id == "fortnite":
+                self.ai_y_in.draw(self.screen, self.font_mono, self.font_sm)
+                self.ai_ads_in.draw(self.screen, self.font_mono, self.font_sm)
+                self.ai_scope_in.draw(self.screen, self.font_mono, self.font_sm)
+                save_q = Button(pygame.Rect(1012, 336, 152, 34), "Guardar datos", bg=CARD_ALT, border=ACCENT)
+                cal_sep_y = 388
+            else:
+                save_q = Button(pygame.Rect(960, 272, 175, 34), "Guardar datos", bg=CARD_ALT, border=ACCENT)
+                cal_sep_y = 328
 
-            go_set = Button(pygame.Rect(642, 318, 240, 34), "Editar DPI / Sensibilidad", bg=CARD_ALT)
-            go_set.draw(self.screen, self.font_sm, go_set.hit(mpos))
-            if go_set.hit(mpos):
-                actions.append(("go_set", lambda: setattr(self, "tab", "settings")))
+            save_q.draw(self.screen, self.font_sm, save_q.hit(mpos))
+            if save_q.hit(mpos):
+                actions.append(("save_quick", lambda: self._apply_inline_inputs(from_ai_tab=True)))
 
-            pygame.draw.line(self.screen, BORDER, (640, 368), (1165, 368), 1)
-            self.screen.blit(self.font_h2.render("Últimas Calibraciones Guardadas", True, TEXT), (642, 382))
+            pygame.draw.line(self.screen, BORDER, (640, cal_sep_y), (1165, cal_sep_y), 1)
+            self.screen.blit(self.font_h2.render("Últimas Calibraciones Guardadas", True, TEXT), (642, cal_sep_y + 12))
             if not self.profile.calibrations:
                 self.screen.blit(
                     self.font_body.render("Aún no has completado una calibración IA.", True, MUTED),
-                    (642, 422),
+                    (642, cal_sep_y + 50),
                 )
             else:
-                cy = 422
+                cy = cal_sep_y + 50
                 for rec in reversed(self.profile.calibrations[-6:]):
                     gid_r = rec.get("game_id", "valorant")
                     rn = get_game(gid_r).name
@@ -567,7 +671,7 @@ class AimSenseApp:
                         f"[{rec['confidence_pct']:.0f}% conf]"
                     )
                     self.screen.blit(self.font_sm.render(txt, True, TEXT), (642, cy))
-                    cy += 28
+                    cy += 26
         else:
             res = self.last_calibration
             opt_sens = cm360_to_sens(res.optimal_cm_360, self.profile.dpi, self.profile.game_id)
@@ -582,14 +686,18 @@ class AimSenseApp:
                 self.font_sm.render("SENSIBILIDAD ÓPTIMA RECOMENDADA POR IA", True, ACCENT),
                 (52, 98),
             )
-            big_val = self.font_h1.render(
-                f"{res.optimal_cm_360:.1f} cm/360   |   {gspec.name}: {opt_sens_str} @ {int(self.profile.dpi)} DPI",
-                True,
-                TEXT,
-            )
+            if self.profile.game_id == "fortnite":
+                y_pct = opt_sens * res.recommended_y_ratio
+                headline = (
+                    f"X: {opt_sens:.1f}%  |  Y: {y_pct:.1f}%  |  "
+                    f"Objetivo: {res.recommended_ads_pct:.1f}%  |  Mira: {res.recommended_scope_pct:.1f}%"
+                )
+            else:
+                headline = f"{res.optimal_cm_360:.1f} cm/360   |   {gspec.name}: {opt_sens_str} @ {int(self.profile.dpi)} DPI"
+            big_val = self.font_h1.render(headline, True, TEXT)
             self.screen.blit(big_val, (52, 122))
             sub_val = self.font_body.render(
-                f"Confianza del modelo: {res.confidence_pct:.1f}%   ·   Mejor score observado: {res.best_observed_score:.1f}/100 ({res.best_observed_cm_360:.1f} cm/360)   ·   Base anterior: {res.baseline_cm_360:.1f} cm/360",
+                f"{res.optimal_cm_360:.1f} cm/360 · Confianza: {res.confidence_pct:.1f}% · Mejor score: {res.best_observed_score:.1f}/100 ({res.best_observed_cm_360:.1f} cm/360)",
                 True,
                 MUTED,
             )
@@ -598,6 +706,10 @@ class AimSenseApp:
             def apply_opt() -> None:
                 self.profile.cm_per_360 = res.optimal_cm_360
                 self.profile.game_cm360_map[self.profile.game_id] = res.optimal_cm_360
+                if self.profile.game_id == "fortnite":
+                    self.profile.y_axis_ratio = res.recommended_y_ratio
+                    self.profile.ads_multiplier_pct = res.recommended_ads_pct
+                    self.profile.scope_multiplier_pct = res.recommended_scope_pct
                 save_profile(self.profile)
                 self._sync_inputs_from_profile()
                 self.status_msg = f"Sensibilidad aplicada: {opt_sens_str} ({res.optimal_cm_360:.1f} cm/360)"
@@ -650,6 +762,9 @@ class AimSenseApp:
             game_id=self.profile.game_id,
             duration_s=self.train_duration_s,
             crosshair=self.profile.to_crosshair(),
+            y_axis_ratio=self.profile.y_axis_ratio,
+            ads_multiplier_pct=self.profile.ads_multiplier_pct,
+            scope_multiplier_pct=self.profile.scope_multiplier_pct,
         )
         if m is not None:
             self.last_round_metrics = m
@@ -664,25 +779,25 @@ class AimSenseApp:
             (32, 86),
         )
 
-        # 6 Scenario cards in a 2-column grid on left
-        col_w, row_h = 276, 174
+        # Scenario cards in a compact 2-column grid on left (fits 7-8 cards cleanly)
+        col_w, row_h = 276, 134
         for idx, (sid, spec) in enumerate(SCENARIOS.items()):
             col_i = idx % 2
             row_i = idx // 2
             cx = 32 + col_i * (col_w + 14)
-            cy = 132 + row_i * (row_h + 14)
+            cy = 128 + row_i * (row_h + 10)
             sel = self.selected_scenario == sid
             is_rec = spec.recommended_for in ("all", gspec.category)
             rect = pygame.Rect(cx, cy, col_w, row_h)
             pygame.draw.rect(self.screen, CARD_ALT if sel else CARD, rect, border_radius=10)
             pygame.draw.rect(self.screen, ACCENT if sel else BORDER, rect, 2 if sel else 1, border_radius=10)
 
-            self.screen.blit(self.font_h2.render(spec.name, True, ACCENT if sel else TEXT), (cx + 14, cy + 12))
+            self.screen.blit(self.font_h2.render(spec.name, True, ACCENT if sel else TEXT), (cx + 12, cy + 10))
             if is_rec:
-                tag = self.font_sm.render("Recomendado", True, ACCENT)
-                self.screen.blit(tag, (cx + col_w - tag.get_width() - 12, cy + 16))
-            self.screen.blit(self.font_sm.render(spec.subtitle, True, WARN), (cx + 14, cy + 38))
-            draw_wrapped_text(self.screen, spec.description, cx + 14, cy + 62, col_w - 28, self.font_sm, MUTED)
+                tag = self.font_sm.render("Rec.", True, ACCENT)
+                self.screen.blit(tag, (cx + col_w - tag.get_width() - 10, cy + 13))
+            self.screen.blit(self.font_sm.render(spec.subtitle, True, WARN), (cx + 12, cy + 34))
+            draw_wrapped_text(self.screen, spec.description, cx + 12, cy + 56, col_w - 24, self.font_sm, MUTED, line_gap=2)
 
             if rect.collidepoint(mpos):
                 actions.append((f"sel_{sid}", lambda s=sid: setattr(self, "selected_scenario", s)))
@@ -952,13 +1067,20 @@ class AimSenseApp:
         self.screen.blit(self.font_h2.render("Mouse & Sensibilidad", True, ACCENT), (56, 156))
         self.set_dpi_in.draw(self.screen, self.font_mono, self.font_sm)
         self.set_sens_in.draw(self.screen, self.font_mono, self.font_sm)
+        if self.profile.game_id == "fortnite":
+            self.set_y_in.draw(self.screen, self.font_mono, self.font_sm)
+            self.set_ads_in.draw(self.screen, self.font_mono, self.font_sm)
+            self.set_scope_in.draw(self.screen, self.font_mono, self.font_sm)
+            base_game_y = 334
+        else:
+            base_game_y = 272
 
-        self.screen.blit(self.font_sm.render("Juego Base:", True, MUTED), (56, 272))
-        gx, gy = 56, 296
+        self.screen.blit(self.font_sm.render("Juego Base:", True, MUTED), (56, base_game_y))
+        gx, gy = 56, base_game_y + 24
         for gid, gspec in GAMES.items():
             sel = self.profile.game_id == gid
             b = Button(
-                pygame.Rect(gx, gy, 162, 38),
+                pygame.Rect(gx, gy, 162, 36),
                 gspec.name,
                 bg=ACCENT_DARK if sel else CARD_ALT,
                 border=ACCENT if sel else BORDER,
@@ -969,14 +1091,15 @@ class AimSenseApp:
             gx += 172
             if gx > 450:
                 gx = 56
-                gy += 48
+                gy += 44
 
-        self.screen.blit(self.font_sm.render("Rondas del Asistente IA:", True, MUTED), (56, 418))
+        rc_label_y = gy + 10
+        self.screen.blit(self.font_sm.render("Rondas del Asistente IA:", True, MUTED), (56, rc_label_y))
         rx = 56
         for rcount in (5, 7, 9):
             sel = self.profile.calibration_rounds == rcount
             b = Button(
-                pygame.Rect(rx, 444, 110, 36),
+                pygame.Rect(rx, rc_label_y + 26, 110, 34),
                 f"{rcount} rondas",
                 bg=ACCENT_DARK if sel else CARD_ALT,
                 border=ACCENT if sel else BORDER,
@@ -990,25 +1113,14 @@ class AimSenseApp:
             rx += 124
 
         save_btn = Button(
-            pygame.Rect(56, 520, 510, 44),
+            pygame.Rect(56, 622, 510, 44),
             "Guardar DPI y Sensibilidad",
             bg=ACCENT_DARK,
             border=ACCENT,
         )
         save_btn.draw(self.screen, self.font_h2, save_btn.hit(mpos))
         if save_btn.hit(mpos):
-            def save_vals() -> None:
-                d = self.set_dpi_in.parse()
-                s = self.set_sens_in.parse()
-                if d and s:
-                    self.profile.dpi = d
-                    self.profile.set_from_game_sens(s)
-                    save_profile(self.profile)
-                    self._sync_inputs_from_profile()
-                    self.status_msg = f"Guardado: {int(d)} DPI | {self.profile.cm_per_360:.1f} cm/360"
-                else:
-                    self.status_msg = "Revisa que DPI y sensibilidad sean números válidos."
-            actions.append(("save_settings", save_vals))
+            actions.append(("save_settings", lambda: self._apply_inline_inputs(from_ai_tab=False)))
 
         # Right card: Crosshair customization + preview
         self.screen.blit(self.font_h2.render("Personalización de Mira (Crosshair)", True, BLUE), (648, 156))
@@ -1095,6 +1207,14 @@ class AimSenseApp:
             self.conv_dpi_to_in,
             self.set_dpi_in,
             self.set_sens_in,
+            self.set_y_in,
+            self.set_ads_in,
+            self.set_scope_in,
+            self.ai_dpi_in,
+            self.ai_x_in,
+            self.ai_y_in,
+            self.ai_ads_in,
+            self.ai_scope_in,
         ]
         while running:
             mpos = pygame.mouse.get_pos()
@@ -1126,11 +1246,14 @@ class AimSenseApp:
                         inp.handle_key(ev)
                 elif ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     # Focus text inputs if visible on current tab
-                    active_inputs = (
-                        [self.conv_sens_in, self.conv_dpi_from_in, self.conv_dpi_to_in]
-                        if self.tab == "converter"
-                        else ([self.set_dpi_in, self.set_sens_in] if self.tab == "settings" else [])
-                    )
+                    if self.tab == "converter":
+                        active_inputs = [self.conv_sens_in, self.conv_dpi_from_in, self.conv_dpi_to_in]
+                    elif self.tab == "settings":
+                        active_inputs = [self.set_dpi_in, self.set_sens_in, self.set_y_in, self.set_ads_in, self.set_scope_in]
+                    elif self.tab == "ai" and self.last_calibration is None:
+                        active_inputs = [self.ai_dpi_in, self.ai_x_in, self.ai_y_in, self.ai_ads_in, self.ai_scope_in]
+                    else:
+                        active_inputs = []
                     for inp in inputs:
                         inp.active = (inp in active_inputs) and inp.rect.collidepoint(mpos)
 

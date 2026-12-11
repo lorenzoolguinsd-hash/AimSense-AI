@@ -73,6 +73,10 @@ class RoundMetrics:
     jitter_index: float  # reversals per engagement
     avg_tracking_err_deg: float
     composite_score: float  # 0..100
+    aim_mode: str = "hipfire"  # "hipfire" | "ads" | "scope"
+    avg_err_x_deg: float = 0.0
+    avg_err_y_deg: float = 0.0
+    y_overshoot_rate: float = 0.0
     engagements: List[EngagementRecord] = field(default_factory=list)
 
 
@@ -80,11 +84,16 @@ class TelemetryTracker:
     """Collects frame-by-frame crosshair and shot telemetry for a training round."""
 
     def __init__(
-        self, cm_per_360: float, scenario_id: str, is_continuous_track: bool = False
+        self,
+        cm_per_360: float,
+        scenario_id: str,
+        is_continuous_track: bool = False,
+        aim_mode: str = "hipfire",
     ) -> None:
         self.cm_per_360 = cm_per_360
         self.scenario_id = scenario_id
         self.is_continuous_track = is_continuous_track
+        self.aim_mode = aim_mode
         self._active_target_id: Optional[int] = None
         self._spawn_time: float = 0.0
         self._initial_err: tuple[float, float] = (0.0, 0.0)
@@ -111,6 +120,10 @@ class TelemetryTracker:
         self._track_head_hits: int = 0
         self._overtrack_frames: int = 0
         self._undertrack_frames: int = 0
+        self._err_x_samples: List[float] = []
+        self._err_y_samples: List[float] = []
+        self._y_overshoot_events: int = 0
+        self._y_eval_events: int = 0
 
     def begin_engagement(
         self,
@@ -165,6 +178,8 @@ class TelemetryTracker:
         ey = wrap_angle_deg(cam_yaw - target_yaw)
         ep = cam_pitch - target_pitch
         dist = math.hypot(ey, ep)
+        self._err_x_samples.append(abs(ey))
+        self._err_y_samples.append(abs(ep))
 
         if is_tracking_mode:
             self._tracking_errors.append(dist)
@@ -319,6 +334,15 @@ class TelemetryTracker:
                         undershot = True
                     break
 
+        # Check vertical-axis overshoot separately when target had meaningful pitch delta
+        init_ep = self._initial_err[1]
+        if abs(init_ep) > max(1.0, rad * 1.5) and self._samples:
+            self._y_eval_events += 1
+            dir_y = -1.0 if init_ep > 0 else 1.0  # direction from start pitch toward target
+            max_past_y = max(s.err_pitch * dir_y for s in self._samples)
+            if max_past_y > max(0.35, rad * 0.5):
+                self._y_overshoot_events += 1
+
         ttk_ms = (hit_time - self._spawn_time) * 1000.0 if (hit and hit_time is not None) else None
         if self._initial_dist > 0.5 and self._path_length > 1e-4:
             path_eff = min(1.0, self._initial_dist / self._path_length)
@@ -377,6 +401,10 @@ class TelemetryTracker:
             ) * 20.0
             composite = round(max(0.0, min(100.0, acc_part + err_part + smooth_part)), 1)
 
+            avg_err_x = sum(self._err_x_samples) / len(self._err_x_samples) if self._err_x_samples else 0.0
+            avg_err_y = sum(self._err_y_samples) / len(self._err_y_samples) if self._err_y_samples else 0.0
+            y_ov_rate = self._y_overshoot_events / self._y_eval_events if self._y_eval_events else 0.0
+
             return RoundMetrics(
                 cm_per_360=self.cm_per_360,
                 scenario_id=self.scenario_id,
@@ -399,6 +427,10 @@ class TelemetryTracker:
                 jitter_index=round(jitter_idx, 2),
                 avg_tracking_err_deg=round(avg_track_err, 2),
                 composite_score=composite,
+                aim_mode=self.aim_mode,
+                avg_err_x_deg=round(avg_err_x, 2),
+                avg_err_y_deg=round(avg_err_y, 2),
+                y_overshoot_rate=round(y_ov_rate, 3),
                 engagements=list(self.engagements),
             )
 
@@ -450,6 +482,10 @@ class TelemetryTracker:
             1,
         )
 
+        avg_err_x = sum(self._err_x_samples) / len(self._err_x_samples) if self._err_x_samples else 0.0
+        avg_err_y = sum(self._err_y_samples) / len(self._err_y_samples) if self._err_y_samples else 0.0
+        y_ov_rate = self._y_overshoot_events / self._y_eval_events if self._y_eval_events else 0.0
+
         return RoundMetrics(
             cm_per_360=self.cm_per_360,
             scenario_id=self.scenario_id,
@@ -472,5 +508,9 @@ class TelemetryTracker:
             jitter_index=round(jitter_idx, 2),
             avg_tracking_err_deg=round(avg_track_err, 2),
             composite_score=composite,
+            aim_mode=self.aim_mode,
+            avg_err_x_deg=round(avg_err_x, 2),
+            avg_err_y_deg=round(avg_err_y, 2),
+            y_overshoot_rate=round(y_ov_rate, 3),
             engagements=list(self.engagements),
         )

@@ -17,7 +17,7 @@ def test_renderer_and_scenarios_smoke():
         surf = pygame.Surface((800, 600))
         font = pygame.font.SysFont("Segoe UI", 14)
         renderer = RangeRenderer3D(800, 600, hfov_deg=103.0)
-        for sid in ("micro_flick", "wide_flick", "angle_hold", "strafe_peek", "smooth_track", "close_box"):
+        for sid in ("micro_flick", "wide_flick", "angle_hold", "strafe_peek", "smooth_track", "close_box", "scope_precision"):
             director = ScenarioDirector(sid, seed=42)
             director.initialize(0.0)
             director.update(0.05, 0.05)
@@ -65,9 +65,17 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
             opt.record_round(_synthetic_round(cm, true_opt=41.0))
         app.last_calibration = opt.finalize("fortnite", 800)
         app._switch_active_game("fortnite")
+        app.ai_dpi_in.text = "800"
+        app.ai_x_in.text = "9.0"
+        app.ai_y_in.text = "9.0"
+        app.ai_ads_in.text = "49.0"
+        app.ai_scope_in.text = "49.0"
+        assert app._apply_inline_inputs(from_ai_tab=True)
         app.tab = "ai"
         app._draw_ai_tab(mpos)
         app.tab = "train"
         app._draw_train_tab(mpos)
+        app.tab = "settings"
+        app._draw_settings_tab(mpos)
     finally:
         pygame.quit()

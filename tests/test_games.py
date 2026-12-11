@@ -52,3 +52,10 @@ def test_fortnite_conversion_and_per_game_profile():
     assert math.isclose(prof.cm_per_360, 42.0, abs_tol=1e-6)
     prof.switch_game("fortnite")
     assert math.isclose(prof.cm_per_360, fn_cm, abs_tol=1e-6)
+
+    # Test 4-slider Fortnite setup (matching Fortnite UI: X=9.0%, Y=7.2%, Objetivo=49.0%, Mira=49.0%)
+    prof.set_fortnite_four(9.0, 7.2, 49.0, 49.0)
+    assert math.isclose(prof.y_axis_ratio, 0.8, abs_tol=1e-4)
+    assert math.isclose(prof.ads_multiplier_pct, 49.0, abs_tol=1e-4)
+    assert math.isclose(prof.scope_multiplier_pct, 49.0, abs_tol=1e-4)
+    assert math.isclose(prof.effective_ads_cm360, prof.cm_per_360 / 0.49, rel_tol=1e-4)
