@@ -153,10 +153,12 @@ class RangeRenderer3D:
         pitch_deg: float,
         targets: List[Target3D],
         pillars: List[Tuple[float, float, float, float]],
+        spread_dyaw_deg: float = 0.0,
+        spread_dpitch_deg: float = 0.0,
     ) -> Tuple[Optional[Target3D], bool]:
-        """Ray-cast from crosshair; returns (hit_target, is_headshot)."""
+        """Ray-cast from crosshair (plus dynamic bloom offset); returns (hit_target, is_headshot)."""
         origin = self.CAM_POS
-        direction = self.camera_forward(yaw_deg, pitch_deg)
+        direction = self.camera_forward(yaw_deg + spread_dyaw_deg, pitch_deg + spread_dpitch_deg)
 
         # Find nearest pillar obstruction if any
         nearest_wall = 1e6
@@ -323,18 +325,22 @@ class RangeRenderer3D:
         hx, hy, hz = hp
         hr = max(3, int(self.focal * t.head_radius / hz))
 
-        # Depth-based brightness
+        # Depth-based brightness + hit flash
         depth_shade = max(0.7, min(1.0, 1.15 - hz / 45.0))
-        base_col = (
-            int(255 * depth_shade),
-            int(86 * depth_shade),
-            int(108 * depth_shade),
-        ) if is_primary else (
-            int(64 * depth_shade),
-            int(208 * depth_shade),
-            int(228 * depth_shade),
-        )
-        rim_col = (255, 195, 205) if is_primary else (180, 245, 255)
+        if t.hit_flash > 0.0:
+            base_col = (255, 235, 130)
+            rim_col = (255, 255, 220)
+        else:
+            base_col = (
+                int(255 * depth_shade),
+                int(86 * depth_shade),
+                int(108 * depth_shade),
+            ) if is_primary else (
+                int(64 * depth_shade),
+                int(208 * depth_shade),
+                int(228 * depth_shade),
+            )
+            rim_col = (255, 195, 205) if is_primary else (180, 245, 255)
 
         pygame.draw.circle(surface, base_col, (int(hx), int(hy)), hr)
         # Specular highlight
@@ -348,14 +354,26 @@ class RangeRenderer3D:
             )
         pygame.draw.circle(surface, rim_col, (int(hx), int(hy)), hr, max(1, min(2, hr // 5)))
 
+        # Miniature HP bar above target for multi-hit weapons (AR / SMG)
+        if t.max_hp > 100.0 or t.hp < t.max_hp:
+            bw = max(34, hr * 2 + 10)
+            bh = 5
+            bx = int(hx - bw // 2)
+            by = int(hy - hr - 12)
+            ratio = max(0.0, min(1.0, t.hp / max(1.0, t.max_hp)))
+            pygame.draw.rect(surface, (18, 22, 30), (bx - 1, by - 1, bw + 2, bh + 2))
+            bar_col = (0, 235, 170) if ratio > 0.45 else (255, 185, 70)
+            pygame.draw.rect(surface, bar_col, (bx, by, int(bw * ratio), bh))
+
     def draw_crosshair(
         self,
         surface: pygame.Surface,
         cfg: CrosshairConfig,
+        dynamic_spread_px: float = 0.0,
     ) -> None:
         cx = self.width // 2
         cy = self.height // 2
-        g = cfg.gap
+        g = cfg.gap + int(round(dynamic_spread_px))
         ln = cfg.length
         th = cfg.thickness
 
@@ -401,6 +419,7 @@ class RangeRenderer3D:
         primary_target_id: Optional[int],
         crosshair: CrosshairConfig,
         font: pygame.font.Font,
+        dynamic_spread_px: float = 0.0,
     ) -> None:
         """Render the 3D tactical shooting range, targets, tracers, and crosshair."""
         # Background sky/arena gradient
@@ -462,7 +481,7 @@ class RangeRenderer3D:
             pygame.draw.line(surface, tr.color, tr.start_px, tr.end_px, 2)
 
         # Crosshair & hitmarker
-        self.draw_crosshair(surface, crosshair)
+        self.draw_crosshair(surface, crosshair, dynamic_spread_px=dynamic_spread_px)
 
         # Floating hit feedback
         cx, cy = self.width // 2, self.height // 2

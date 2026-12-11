@@ -1,22 +1,22 @@
-# AimSense AI — Asistente Personal de Sensibilidad & Entrenador Táctico
+# AimSense Lab — Calibración Bayesiana & Entrenamiento Progresivo
 
-Herramienta de escritorio 100% local, gratuita y sin suscripciones diseñada para optimizar tu sensibilidad y mejorar tu puntería en **múltiples juegos** (**Fortnite**, **Apex Legends**, **Overwatch 2**, **Valorant**, **CS2** y **Rainbow Six Siege**).
+Herramienta de escritorio 100% local, gratuita y sin suscripciones diseñada para optimizar tu sensibilidad mediante **Optimización Bayesiana (Gaussian Process)** y **análisis biomecánico** en **múltiples juegos** (**Fortnite**, **Apex Legends**, **Overwatch 2**, **Valorant**, **CS2** y **Rainbow Six Siege**).
 
 ## Qué incluye
 
-1. **Buscador IA de Sensibilidad Adaptado por Género (Optimización Bayesiana + Biomecánica)**
-   - **Battle Royale / Tracking (Fortnite, Apex, Overwatch 2)**: combina `Box-Fight & Shotgun`, `Tracking 3D & Planeo`, `Wide Flick & Giros` y `Strafe Peek`, e incluye recomendación de **Apuntado (ADS %)** y **Mira (Scope %)** para Fortnite.
-   - **FPS Tácticos (Valorant, CS2, R6)**: combina `Micro-Flick`, `Angle Hold`, `Wide Flick & Giros` y `Strafe Peek`.
-   - Mide en tiempo real: **Overshoot / Over-track**, **Undershoot / Lag**, **Micro-Jitter**, **Eficiencia de Trazo**, **Tiempo de Reacción**, **TTK** y **% en Objetivo**.
-   - Guarda una sensibilidad independiente por cada juego (`game_cm360_map` en `data/profile.json`).
+1. **Programa Progresivo de 5 Etapas (con ajuste adaptativo por etapa)**
+   - **Etapa 1 · Control Puro:** `Tracking Puro 3D` (sin arma ni clics) para medir fluidez base.
+   - **Etapa 2 · Cadencia y Anti-Spam:** tiros semi-automáticos con límite de cadencia real.
+   - **Etapa 3 · Control de Bloom:** solo dispersión dinámica (first-shot accuracy + control de ráfagas).
+   - **Etapa 4 · Control de Recoil:** `Tracking + Disparo` sobre objetivos con HP compensando retroceso.
+   - **Etapa 5 · Combate Pro Completo:** recoil + bloom + munición + recarga `[R]` y mira lejana.
+   - También incluye **Calibración Rápida Bayesiana** (sin recoil ni bloom) y exportación completa a **`.txt`** (`Descargar .TXT`).
 
-2. **Entrenamiento 3D con Movimiento Relativo Real (`cm/360` y FOV exactos)**
-   - **Micro-Flick (Sixshot)**: microajustes de alta precisión a altura de cabeza.
-   - **Wide Flick & Giros**: flicks largos alternados y transferencia.
-   - **Angle Hold (Peeks)**: enemigos asomándose desde cobertura con oclusión 3D.
-   - **Strafe Peek & Click**: objetivos con counter-strafe lateral impredecible.
-   - **Tracking 3D & Planeo**: seguimiento continuo con curvas 3D y cambios de altura/profundidad (ideal para AR/SMG y planeo en Fortnite/Apex).
-   - **Box-Fight & Shotgun**: duelos cercanos con saltos verticales y flicks rápidos.
+2. **Entrenamiento Libre con Dificultad, Armas y Reglas**
+   - **3 Dificultades:** `Principiante`, `Intermedio` y `Difícil (Pro)` (escalan tamaño, velocidad, recoil y bloom).
+   - **Armas reales:** `Sin arma` (Tracking Puro), `Pistola Táctica (Semi)`, `Escopeta Pump (Semi)`, `Fusil AR (Auto)`, `Subfusil SMG (Auto)` y `Francotirador (Scope)` con cadencia anti-spam, cargador y recarga `[R]`.
+   - **4 Reglas de Mecánica:** `Puro`, `Solo Bloom`, `Solo Recoil` y `Completo`.
+   - **8 Escenarios 3D:** `Micro-Flick`, `Wide Flick & Giros`, `Angle Hold`, `Strafe Peek`, `Tracking Puro 3D`, `Tracking + Disparo`, `Box-Fight & Shotgun` y `Mira / Scope Lejana`.
 
 3. **Conversor Universal de Sensibilidad**
    - Conversión física exacta preservando `cm/360` y `eDPI` entre **Valorant**, **CS2 / CS:GO**, **Apex Legends**, **Overwatch 2**, **Fortnite (%)** y **Rainbow Six Siege**.

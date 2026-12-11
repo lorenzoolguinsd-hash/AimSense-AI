@@ -1,4 +1,4 @@
-"""Multi-game FPS training scenarios (Tactical + Battle Royale / Fortnite / Tracking)."""
+"""Multi-game FPS training scenarios with pure tracking, gunplay tracking, and difficulty scaling."""
 
 from __future__ import annotations
 
@@ -22,25 +22,29 @@ class ScenarioSpec:
     is_continuous_track: bool = False
     recommended_for: str = "all"  # "all" | "tactical" | "tracking_br"
     aim_style: str = "hipfire"  # "hipfire" | "ads" | "scope"
+    default_weapon: str = "pistol"
+    allowed_weapons: Tuple[str, ...] = ("pistol", "ar", "smg")
 
 
 SCENARIOS: dict[str, ScenarioSpec] = {
     "micro_flick": ScenarioSpec(
         id="micro_flick",
         name="Micro-Flick (Sixshot)",
-        subtitle="Microajustes y precisión",
-        description="Objetivos pequeños a altura de cabeza en un cono cerrado. Ideal para detectar jitter y micro-overshoot.",
+        subtitle="Microajustes y confirmación 1-tap",
+        description="Objetivos pequeños a altura de cabeza. Entrena precisión al primer tiro sin spamear clic.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=4,
         is_tracking=False,
         has_cover_pillars=False,
         recommended_for="tactical",
+        default_weapon="pistol",
+        allowed_weapons=("pistol", "ar"),
     ),
     "wide_flick": ScenarioSpec(
         id="wide_flick",
         name="Wide Flick & Giros",
-        subtitle="Flicks amplios y transferencia",
+        subtitle="Flicks amplios y ráfagas",
         description="Objetivos alternados en ángulos amplios (±34°). Evalúa overshoot, undershoot y giros rápidos.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
@@ -48,36 +52,42 @@ SCENARIOS: dict[str, ScenarioSpec] = {
         is_tracking=False,
         has_cover_pillars=False,
         recommended_for="all",
+        default_weapon="pistol",
+        allowed_weapons=("pistol", "ar", "smg"),
     ),
     "angle_hold": ScenarioSpec(
         id="angle_hold",
         name="Angle Hold (Peeks)",
         subtitle="Reflejos desde cobertura",
-        description="Un objetivo aparece asomándose desde pilares a altura de cabeza. Mide reacción y primer disparo.",
+        description="Un objetivo aparece asomándose desde pilares a altura de cabeza. Mide reacción y primer tiro.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=1,
         is_tracking=False,
         has_cover_pillars=True,
         recommended_for="tactical",
+        default_weapon="pistol",
+        allowed_weapons=("pistol", "ar", "sniper"),
     ),
     "strafe_peek": ScenarioSpec(
         id="strafe_peek",
         name="Strafe Peek & Click",
-        subtitle="Contra-strafe y confirmación",
-        description="Objetivos con movimiento lateral impredecible. Evalúa fluidez horizontal y precisión en movimiento.",
+        subtitle="Contra-strafe y burst control",
+        description="Objetivos con movimiento lateral impredecible. Entrena ráfagas cortas y confirmación en movimiento.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=1,
         is_tracking=True,
         has_cover_pillars=False,
         recommended_for="all",
+        default_weapon="ar",
+        allowed_weapons=("ar", "pistol", "smg"),
     ),
-    "smooth_track": ScenarioSpec(
-        id="smooth_track",
-        name="Tracking 3D & Planeo",
-        subtitle="AR / SMG tracking continuo (Fortnite / Apex)",
-        description="Mantén la mira sobre un objetivo móvil con curvas horizontales y saltos/planeos verticales (sin necesidad de spamear clic).",
+    "pure_track": ScenarioSpec(
+        id="pure_track",
+        name="Tracking Puro 3D",
+        subtitle="Solo seguimiento (sin disparar)",
+        description="Sigue con la mira las curvas 3D y planeos sin hacer clic. Mide fluidez y % puro en objetivo.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=1,
@@ -85,24 +95,44 @@ SCENARIOS: dict[str, ScenarioSpec] = {
         has_cover_pillars=False,
         is_continuous_track=True,
         recommended_for="tracking_br",
+        default_weapon="none",
+        allowed_weapons=("none",),
+    ),
+    "shoot_track": ScenarioSpec(
+        id="shoot_track",
+        name="Tracking + Disparo",
+        subtitle="AR / SMG con vida, recoil y bloom",
+        description="Dispara en movimiento sobre un objetivo con HP controlando cadencia, recoil, dispersión y recarga.",
+        default_duration_s=45.0,
+        calibration_duration_s=18.0,
+        max_active_targets=1,
+        is_tracking=True,
+        has_cover_pillars=False,
+        is_continuous_track=False,
+        recommended_for="tracking_br",
+        aim_style="ads",
+        default_weapon="ar",
+        allowed_weapons=("ar", "smg", "pistol"),
     ),
     "close_box": ScenarioSpec(
         id="close_box",
         name="Box-Fight & Shotgun",
-        subtitle="Corta distancia, saltos y flicks 3D",
-        description="Objetivos cercanos (6–10m) que saltan y cambian de altura rápido. Entrena flicks de escopeta y eje Y.",
+        subtitle="Corta distancia, saltos y eje Y",
+        description="Objetivos cercanos (6–10m) que saltan y strafean. Entrena flicks verticales y cadencia de escopeta.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=2,
         is_tracking=True,
         has_cover_pillars=False,
         recommended_for="tracking_br",
+        default_weapon="shotgun",
+        allowed_weapons=("shotgun", "smg", "pistol"),
     ),
     "scope_precision": ScenarioSpec(
         id="scope_precision",
         name="Mira / Scope Lejana",
-        subtitle="Francotirador / Mira x2-x4",
-        description="Objetivos lejanos (28–38m) con zoom de mira. Entrena y evalúa tu 'Sensibilidad de la mira (%)'.",
+        subtitle="Francotirador / Mira lejana",
+        description="Objetivos lejanos (28–38m) con zoom de mira. Entrena y calibra tu 'Sensibilidad de la mira (%)'.",
         default_duration_s=45.0,
         calibration_duration_s=18.0,
         max_active_targets=2,
@@ -110,6 +140,8 @@ SCENARIOS: dict[str, ScenarioSpec] = {
         has_cover_pillars=False,
         recommended_for="tracking_br",
         aim_style="scope",
+        default_weapon="sniper",
+        allowed_weapons=("sniper", "ar"),
     ),
 }
 
@@ -122,6 +154,8 @@ class Target3D:
     z: float
     head_radius: float
     body_radius: float  # 0 if head-only sphere
+    hp: float = 100.0
+    max_hp: float = 100.0
     vx: float = 0.0
     vy: float = 0.0
     vz: float = 0.0
@@ -130,11 +164,9 @@ class Target3D:
     strafe_timer: float = 0.0
     spawn_time: float = 0.0
     hit_flash: float = 0.0
-    # Anchor for angle_hold peek animation
     peek_start_x: float = 0.0
     peek_end_x: float = 0.0
     peek_progress: float = 1.0
-    # Vertical bounce / 3D glide parameters
     gravity: float = 0.0
     floor_y: float = 1.45
     glide_phase: float = 0.0
@@ -157,11 +189,22 @@ def target_angles_deg(
 
 
 class ScenarioDirector:
-    """Spawns and updates 3D targets according to the selected FPS scenario."""
+    """Spawns and updates 3D targets with difficulty-based size/speed scaling and target HP."""
 
-    def __init__(self, scenario_id: str, seed: Optional[int] = None) -> None:
-        self.spec = SCENARIOS.get(scenario_id, SCENARIOS["micro_flick"])
+    def __init__(
+        self,
+        scenario_id: str,
+        seed: Optional[int] = None,
+        target_scale: float = 1.0,
+        speed_scale: float = 1.0,
+        target_hp: float = 100.0,
+    ) -> None:
+        alias = "pure_track" if scenario_id == "smooth_track" else scenario_id
+        self.spec = SCENARIOS.get(alias, SCENARIOS["micro_flick"])
         self.rng = random.Random(seed)
+        self.target_scale = target_scale
+        self.speed_scale = speed_scale
+        self.target_hp = target_hp
         self.targets: List[Target3D] = []
         self._next_id = 1
         self._last_side = 1
@@ -181,6 +224,9 @@ class ScenarioDirector:
         tid = self._next_id
         self._next_id += 1
         sid = self.spec.id
+        ts = self.target_scale
+        ss = self.speed_scale
+        hp = self.target_hp
 
         if sid == "micro_flick":
             for _ in range(25):
@@ -192,7 +238,7 @@ class ScenarioDirector:
                 if all(math.hypot(x - t.x, y - t.y) > 0.72 for t in self.targets):
                     break
             return Target3D(
-                id=tid, x=x, y=y, z=z, head_radius=0.14, body_radius=0.0, spawn_time=now_s
+                id=tid, x=x, y=y, z=z, head_radius=0.14 * ts, body_radius=0.0, hp=hp, max_hp=hp, spawn_time=now_s
             )
 
         if sid == "wide_flick":
@@ -205,7 +251,7 @@ class ScenarioDirector:
             x = z * math.tan(math.radians(yaw_deg))
             y = 1.65 + z * math.tan(math.radians(pitch_deg))
             return Target3D(
-                id=tid, x=x, y=y, z=z, head_radius=0.19, body_radius=0.25, spawn_time=now_s
+                id=tid, x=x, y=y, z=z, head_radius=0.19 * ts, body_radius=0.25 * ts, hp=hp, max_hp=hp, spawn_time=now_s
             )
 
         if sid == "angle_hold":
@@ -221,35 +267,37 @@ class ScenarioDirector:
                 x=start_x,
                 y=1.65 + self.rng.uniform(-0.08, 0.12),
                 z=14.6,
-                head_radius=0.16,
-                body_radius=0.23,
+                head_radius=0.16 * ts,
+                body_radius=0.23 * ts,
+                hp=hp,
+                max_hp=hp,
                 peek_start_x=start_x,
                 peek_end_x=end_x,
                 peek_progress=0.0,
                 spawn_time=now_s,
             )
 
-        if sid == "smooth_track":
-            # Continuous 3D tracking target (AR / SMG tracking & glider arcs)
+        if sid in ("pure_track", "shoot_track"):
             return Target3D(
                 id=tid,
-                x=0.0,
+                x=self.rng.uniform(-2.0, 2.0) if sid == "shoot_track" else 0.0,
                 y=2.0,
                 z=13.5,
-                head_radius=0.24,
-                body_radius=0.32,
-                vx=self.rng.choice([-1, 1]) * 3.4,
-                vy=0.6,
+                head_radius=0.23 * ts,
+                body_radius=0.31 * ts,
+                hp=hp,
+                max_hp=hp,
+                vx=self.rng.choice([-1, 1]) * 3.3 * ss,
+                vy=0.55 * ss,
                 strafe_min_x=-5.8,
                 strafe_max_x=5.8,
                 strafe_timer=self.rng.uniform(0.9, 1.8),
                 glide_phase=self.rng.uniform(0.0, math.tau),
-                glide_freq=1.55,
+                glide_freq=1.50 * ss,
                 spawn_time=now_s,
             )
 
         if sid == "close_box":
-            # Close-quarters Fortnite box-fight / shotgun hopping & strafing target
             z = self.rng.uniform(6.2, 10.2)
             yaw_deg = self.rng.uniform(-28.0, 28.0)
             x = z * math.tan(math.radians(yaw_deg))
@@ -259,10 +307,12 @@ class ScenarioDirector:
                 x=x,
                 y=floor_y + self.rng.uniform(0.0, 0.8),
                 z=z,
-                head_radius=0.21,
-                body_radius=0.29,
-                vx=self.rng.choice([-1, 1]) * self.rng.uniform(2.8, 4.2),
-                vy=self.rng.uniform(1.5, 4.2),
+                head_radius=0.21 * ts,
+                body_radius=0.29 * ts,
+                hp=hp,
+                max_hp=hp,
+                vx=self.rng.choice([-1, 1]) * self.rng.uniform(2.8, 4.2) * ss,
+                vy=self.rng.uniform(1.5, 4.2) * ss,
                 gravity=11.0,
                 floor_y=floor_y,
                 strafe_min_x=-4.6,
@@ -272,7 +322,6 @@ class ScenarioDirector:
             )
 
         if sid == "scope_precision":
-            # Long-range targets (28-38m) for Scope sensitivity training
             for _ in range(20):
                 z = self.rng.uniform(28.0, 38.0)
                 yaw_rad = math.radians(self.rng.uniform(-9.0, 9.0))
@@ -286,9 +335,11 @@ class ScenarioDirector:
                 x=x,
                 y=y,
                 z=z,
-                head_radius=0.18,
-                body_radius=0.25,
-                vx=self.rng.choice([-1, 0, 1]) * self.rng.uniform(0.8, 1.8),
+                head_radius=0.18 * ts,
+                body_radius=0.25 * ts,
+                hp=hp,
+                max_hp=hp,
+                vx=self.rng.choice([-1, 0, 1]) * self.rng.uniform(0.8, 1.8) * ss,
                 strafe_min_x=-5.5,
                 strafe_max_x=5.5,
                 strafe_timer=self.rng.uniform(0.8, 1.5),
@@ -298,14 +349,16 @@ class ScenarioDirector:
         # strafe_peek
         z = self.rng.uniform(13.0, 17.5)
         x = self.rng.uniform(-2.8, 2.8)
-        speed = self.rng.choice([-1, 1]) * self.rng.uniform(2.6, 4.0)
+        speed = self.rng.choice([-1, 1]) * self.rng.uniform(2.6, 4.0) * ss
         return Target3D(
             id=tid,
             x=x,
             y=1.65 + self.rng.uniform(-0.12, 0.12),
             z=z,
-            head_radius=0.18,
-            body_radius=0.24,
+            head_radius=0.18 * ts,
+            body_radius=0.24 * ts,
+            hp=hp,
+            max_hp=hp,
             vx=speed,
             strafe_min_x=-4.4,
             strafe_max_x=4.4,
@@ -314,7 +367,6 @@ class ScenarioDirector:
         )
 
     def update(self, dt: float, now_s: float) -> Optional[Target3D]:
-        """Update target motion and handle delayed respawns; return newly spawned target if any."""
         newly_spawned: Optional[Target3D] = None
 
         if self._pending_respawn_delay > 0.0:
@@ -325,13 +377,14 @@ class ScenarioDirector:
                 newly_spawned = t
 
         for t in self.targets:
+            if t.hit_flash > 0.0:
+                t.hit_flash = max(0.0, t.hit_flash - dt)
             if t.peek_progress < 1.0:
-                t.peek_progress = min(1.0, t.peek_progress + dt * 4.5)
+                t.peek_progress = min(1.0, t.peek_progress + dt * 4.5 * self.speed_scale)
                 ease = 1.0 - (1.0 - t.peek_progress) ** 3
                 t.x = t.peek_start_x + (t.peek_end_x - t.peek_start_x) * ease
 
             if t.glide_freq > 0.0:
-                # Smooth 3D glide + occasional depth modulation for smooth_track
                 t.glide_phase += dt * t.glide_freq
                 t.y = 2.05 + 0.95 * math.sin(t.glide_phase)
                 t.z = 13.5 + 2.2 * math.cos(t.glide_phase * 0.7)
@@ -341,8 +394,7 @@ class ScenarioDirector:
                 t.y += t.vy * dt
                 if t.y <= t.floor_y:
                     t.y = t.floor_y
-                    # Hop again unpredictably like a jump-shot duel
-                    t.vy = self.rng.uniform(3.4, 5.2) if self.rng.random() < 0.72 else 0.0
+                    t.vy = self.rng.uniform(3.4, 5.2) * self.speed_scale if self.rng.random() < 0.72 else 0.0
 
             if abs(t.vx) > 1e-4:
                 t.x += t.vx * dt
@@ -357,13 +409,27 @@ class ScenarioDirector:
                     t.strafe_timer = self.rng.uniform(0.55, 1.2)
                 elif t.strafe_timer <= 0.0:
                     t.vx = -t.vx * self.rng.uniform(0.88, 1.12)
-                    t.vx = max(-4.8, min(4.8, t.vx))
+                    max_v = 5.2 * self.speed_scale
+                    t.vx = max(-max_v, min(max_v, t.vx))
                     t.strafe_timer = self.rng.uniform(0.45, 1.15)
 
         return newly_spawned
 
+    def apply_damage(
+        self, target_id: int, damage: float, now_s: float
+    ) -> Tuple[bool, Optional[Target3D]]:
+        """Apply weapon damage to target; returns (killed, replacement_target_if_any)."""
+        for t in self.targets:
+            if t.id == target_id:
+                t.hp = max(0.0, t.hp - damage)
+                t.hit_flash = 0.09
+                if t.hp <= 0.0:
+                    rep = self.on_target_hit(target_id, now_s)
+                    return True, rep
+                return False, None
+        return False, None
+
     def on_target_hit(self, target_id: int, now_s: float) -> Optional[Target3D]:
-        """Remove hit target and respawn replacement (continuous tracking target stays alive)."""
         if self.spec.is_continuous_track:
             return None
         self.targets = [t for t in self.targets if t.id != target_id]

@@ -77,6 +77,7 @@ class RoundMetrics:
     avg_err_x_deg: float = 0.0
     avg_err_y_deg: float = 0.0
     y_overshoot_rate: float = 0.0
+    spam_attempts: int = 0
     engagements: List[EngagementRecord] = field(default_factory=list)
 
 
@@ -124,6 +125,10 @@ class TelemetryTracker:
         self._err_y_samples: List[float] = []
         self._y_overshoot_events: int = 0
         self._y_eval_events: int = 0
+        self.spam_attempts: int = 0
+
+    def record_spam_attempt(self) -> None:
+        self.spam_attempts += 1
 
     def begin_engagement(
         self,
@@ -257,8 +262,9 @@ class TelemetryTracker:
         target_pitch: float,
         hit: bool,
         is_headshot: bool,
+        killed: bool = True,
     ) -> None:
-        """Record a mouse click/shot."""
+        """Record a valid weapon shot; finalize engagement only when target is eliminated."""
         self.total_shots += 1
         if hit:
             self.total_hits += 1
@@ -284,7 +290,7 @@ class TelemetryTracker:
             )
         )
 
-        if hit:
+        if hit and killed:
             self._finalize_engagement(hit=True, is_headshot=is_headshot, hit_time=now_s)
 
     def _finalize_engagement(
@@ -477,8 +483,10 @@ class TelemetryTracker:
         kps = len(hits_eng) / max(1.0, duration_s)
         pace_component = min(1.0, kps / 2.2) * 12.0
 
+        # Penalize excessive click spamming during fire-rate cooldown or reload
+        spam_penalty = min(15.0, max(0, self.spam_attempts - 3) * 1.4)
         composite = round(
-            max(0.0, min(100.0, acc_component + speed_component + control_component + pace_component)),
+            max(0.0, min(100.0, acc_component + speed_component + control_component + pace_component - spam_penalty)),
             1,
         )
 
@@ -512,5 +520,6 @@ class TelemetryTracker:
             avg_err_x_deg=round(avg_err_x, 2),
             avg_err_y_deg=round(avg_err_y, 2),
             y_overshoot_rate=round(y_ov_rate, 3),
+            spam_attempts=self.spam_attempts,
             engagements=list(self.engagements),
         )

@@ -17,7 +17,16 @@ def test_renderer_and_scenarios_smoke():
         surf = pygame.Surface((800, 600))
         font = pygame.font.SysFont("Segoe UI", 14)
         renderer = RangeRenderer3D(800, 600, hfov_deg=103.0)
-        for sid in ("micro_flick", "wide_flick", "angle_hold", "strafe_peek", "smooth_track", "close_box", "scope_precision"):
+        for sid in (
+            "micro_flick",
+            "wide_flick",
+            "angle_hold",
+            "strafe_peek",
+            "pure_track",
+            "shoot_track",
+            "close_box",
+            "scope_precision",
+        ):
             director = ScenarioDirector(sid, seed=42)
             director.initialize(0.0)
             director.update(0.05, 0.05)
@@ -31,6 +40,7 @@ def test_renderer_and_scenarios_smoke():
                 primary_target_id=primary.id if primary else None,
                 crosshair=CrosshairConfig(),
                 font=font,
+                dynamic_spread_px=6.0,
             )
             # Raycast check should not error
             renderer.check_hit(0.0, 0.0, director.targets, director.pillars)

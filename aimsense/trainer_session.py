@@ -1,4 +1,4 @@
-"""Interactive 3D FPS gameplay loop for training and AI sensitivity calibration."""
+"""Interactive 3D FPS gameplay loop with weapon physics, recoil, bloom, ammo, and raw mouse input."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ from aimsense.games import cm360_to_sens, deg_per_count, format_sens, get_game
 from aimsense.renderer3d import CrosshairConfig, RangeRenderer3D
 from aimsense.scenarios import SCENARIOS, ScenarioDirector, target_angles_deg
 from aimsense.telemetry import RoundMetrics, TelemetryTracker
+from aimsense.weapons import DIFFICULTIES, MECHANICS_MODES, WeaponState
 
 
 def _set_relative_mouse(enabled: bool) -> None:
     pygame.event.set_grab(enabled)
     pygame.mouse.set_visible(not enabled)
     if enabled:
-        # Flush initial spike
         pygame.mouse.get_rel()
 
 
@@ -35,14 +35,26 @@ def run_fps_round(
     ads_multiplier_pct: float = 100.0,
     scope_multiplier_pct: float = 100.0,
     aim_mode: str = "auto",
+    weapon_id: Optional[str] = None,
+    difficulty_id: str = "medium",
+    mechanics_id: Optional[str] = None,
 ) -> Optional[RoundMetrics]:
     """
-    Run one interactive 3D FPS round with raw relative mouse movement.
+    Run one interactive 3D FPS round with raw relative mouse movement and weapon physics.
     Returns RoundMetrics on completion, or None if the user aborted via ESC.
     """
     w, h = screen.get_size()
-    spec = SCENARIOS.get(scenario_id, SCENARIOS["micro_flick"])
+    alias = "pure_track" if scenario_id == "smooth_track" else scenario_id
+    spec = SCENARIOS.get(alias, SCENARIOS["micro_flick"])
     game_spec = get_game(game_id)
+    diff_spec = DIFFICULTIES.get(difficulty_id, DIFFICULTIES["medium"])
+
+    chosen_weapon = weapon_id or spec.default_weapon
+    if spec.is_continuous_track:
+        chosen_weapon = "none"
+    chosen_mech = mechanics_id or diff_spec.default_mechanics
+    weapon = WeaponState(chosen_weapon, difficulty_id=diff_spec.id, mechanics_id=chosen_mech)
+
     effective_mode = spec.aim_style if aim_mode == "auto" else aim_mode
     base_hfov = game_spec.default_hfov
     if effective_mode == "scope":
@@ -56,10 +68,15 @@ def run_fps_round(
         sens_scale = 1.0
 
     renderer = RangeRenderer3D(w, h, hfov_deg=target_hfov)
-    director = ScenarioDirector(scenario_id)
+    director = ScenarioDirector(
+        spec.id,
+        target_scale=diff_spec.target_scale,
+        speed_scale=diff_spec.speed_scale,
+        target_hp=weapon.spec.target_hp if weapon.spec.fire_mode != "none" else 100.0,
+    )
     tracker = TelemetryTracker(
         cm_per_360=cm_per_360,
-        scenario_id=scenario_id,
+        scenario_id=spec.id,
         is_continuous_track=spec.is_continuous_track,
         aim_mode=effective_mode,
     )
@@ -75,7 +92,6 @@ def run_fps_round(
     cam_yaw = 0.0
     cam_pitch = 0.0
 
-    # Brief 1.8s ready countdown so user gets grip on mouse
     countdown_s = 1.8
     elapsed_cd = 0.0
     _set_relative_mouse(True)
@@ -89,7 +105,6 @@ def run_fps_round(
                     return None
                 if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
                     return None
-            # Drain relative deltas during countdown
             pygame.mouse.get_rel()
 
             renderer.render(
@@ -107,30 +122,33 @@ def run_fps_round(
             screen.blit(overlay, (0, 0))
 
             title = font_lg.render(round_banner or spec.name, True, (240, 246, 255))
-            screen.blit(title, (w // 2 - title.get_width() // 2, h // 2 - 110))
+            screen.blit(title, (w // 2 - title.get_width() // 2, h // 2 - 120))
 
             sens_txt = font_md.render(
-                f"Sensibilidad activa: {cm_per_360:.1f} cm/360  |  {game_spec.name}: {game_sens} @ {int(dpi)} DPI",
+                f"Sensibilidad: {cm_per_360:.1f} cm/360  |  {game_spec.name}: {game_sens} @ {int(dpi)} DPI",
                 True,
                 (0, 235, 175),
             )
-            screen.blit(sens_txt, (w // 2 - sens_txt.get_width() // 2, h // 2 - 58))
+            screen.blit(sens_txt, (w // 2 - sens_txt.get_width() // 2, h // 2 - 72))
+
+            mech_spec = MECHANICS_MODES.get(chosen_mech, MECHANICS_MODES["full"])
+            sub_info = f"Dificultad: {diff_spec.name}  |  Arma: {weapon.spec.name}  |  Regla: {mech_spec.name}"
+            sub_lbl = font_sm.render(sub_info, True, (130, 195, 255))
+            screen.blit(sub_lbl, (w // 2 - sub_lbl.get_width() // 2, h // 2 - 38))
 
             if rationale:
                 rat = font_sm.render(rationale, True, (185, 200, 224))
-                screen.blit(rat, (w // 2 - rat.get_width() // 2, h // 2 - 22))
+                screen.blit(rat, (w // 2 - rat.get_width() // 2, h // 2 - 6))
 
             rem = max(1, math.ceil(countdown_s - elapsed_cd))
             cd_txt = font_lg.render(f"Prepárate... {rem}", True, (255, 210, 90))
-            screen.blit(cd_txt, (w // 2 - cd_txt.get_width() // 2, h // 2 + 28))
+            screen.blit(cd_txt, (w // 2 - cd_txt.get_width() // 2, h // 2 + 34))
 
-            esc_txt = font_xs.render("Pulsa ESC para cancelar", True, (145, 160, 185))
-            screen.blit(esc_txt, (w // 2 - esc_txt.get_width() // 2, h // 2 + 88))
+            esc_txt = font_xs.render("Pulsa ESC para pausar/salir  |  R para recargar", True, (145, 160, 185))
+            screen.blit(esc_txt, (w // 2 - esc_txt.get_width() // 2, h // 2 + 92))
             pygame.display.flip()
 
-        # Start active round
         now_s = 0.0
-        track_fx_cooldown = 0.0
         director.initialize(now_s)
         primary = director.pick_primary_target(cam_yaw, cam_pitch)
         if primary is not None:
@@ -140,6 +158,7 @@ def run_fps_round(
         paused = False
         while now_s < duration_s:
             dt = min(0.05, clock.tick(240) / 1000.0)
+            click_edge = False
             for ev in pygame.event.get():
                 if ev.type == pygame.QUIT:
                     return None
@@ -152,38 +171,10 @@ def run_fps_round(
                     elif paused and ev.key == pygame.K_r:
                         paused = False
                         _set_relative_mouse(True)
-                elif (not paused) and (not spec.is_continuous_track) and ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
-                    hit_target, is_hs = renderer.check_hit(
-                        cam_yaw, cam_pitch, director.targets, director.pillars
-                    )
-                    renderer.trigger_shot_fx(hit=hit_target is not None, is_headshot=is_hs)
-                    if hit_target is not None:
-                        ty, tp, _ = target_angles_deg(hit_target)
-                        # Ensure engagement matches hit target if user switched fast
-                        if tracker._active_target_id != hit_target.id:
-                            _, _, trad = target_angles_deg(hit_target)
-                            tracker.begin_engagement(
-                                hit_target.id, now_s, cam_yaw, cam_pitch, ty, tp, trad
-                            )
-                        tracker.record_shot(
-                            now_s, cam_yaw, cam_pitch, ty, tp, hit=True, is_headshot=is_hs
-                        )
-                        director.on_target_hit(hit_target.id, now_s)
-                        next_p = director.pick_primary_target(cam_yaw, cam_pitch)
-                        if next_p is not None:
-                            ny, np_, nrad = target_angles_deg(next_p)
-                            tracker.begin_engagement(
-                                next_p.id, now_s, cam_yaw, cam_pitch, ny, np_, nrad
-                            )
-                    else:
-                        ref = director.pick_primary_target(cam_yaw, cam_pitch)
-                        if ref is not None:
-                            ry, rp, _ = target_angles_deg(ref)
-                        else:
-                            ry, rp = cam_yaw, cam_pitch
-                        tracker.record_shot(
-                            now_s, cam_yaw, cam_pitch, ry, rp, hit=False, is_headshot=False
-                        )
+                    elif (not paused) and ev.key == pygame.K_r:
+                        weapon.start_reload()
+                elif (not paused) and ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                    click_edge = True
 
             if paused:
                 pygame.mouse.get_rel()
@@ -198,8 +189,10 @@ def run_fps_round(
                 continue
 
             now_s += dt
-            # Allow holding Right Mouse Button to toggle ADS on hipfire scenarios
-            rmb_held = bool(pygame.mouse.get_pressed()[2])
+            pressed = pygame.mouse.get_pressed()
+            lmb_held = bool(pressed[0])
+            rmb_held = bool(pressed[2])
+
             if effective_mode == "hipfire" and rmb_held:
                 active_mode = "ads"
                 active_scale = max(0.05, ads_multiplier_pct / 100.0)
@@ -214,6 +207,76 @@ def run_fps_round(
             dx, dy = pygame.mouse.get_rel()
             cam_yaw += dx * dpc * active_scale
             cam_pitch = max(-85.0, min(85.0, cam_pitch - dy * dpc * active_scale * y_axis_ratio))
+
+            # Weapon recovery + firing logic
+            dp_rec, dy_rec = weapon.update(dt, lmb_held)
+            cam_pitch = max(-85.0, min(85.0, cam_pitch + dp_rec))
+            cam_yaw += dy_rec
+
+            want_fire = (
+                (weapon.spec.fire_mode == "auto" and lmb_held)
+                or (weapon.spec.fire_mode == "semi" and click_edge)
+            )
+            if (not spec.is_continuous_track) and want_fire:
+                prev_blocks = weapon.spam_blocks
+                fired, sp_dyaw, sp_dpitch, kick_p, kick_y = weapon.try_fire(
+                    is_ads=(active_mode in ("ads", "scope"))
+                )
+                if not fired and weapon.spam_blocks > prev_blocks and click_edge:
+                    tracker.record_spam_attempt()
+                if fired:
+                    hit_target, is_hs = renderer.check_hit(
+                        cam_yaw,
+                        cam_pitch,
+                        director.targets,
+                        director.pillars,
+                        spread_dyaw_deg=sp_dyaw,
+                        spread_dpitch_deg=sp_dpitch,
+                    )
+                    renderer.trigger_shot_fx(hit=hit_target is not None, is_headshot=is_hs)
+                    if hit_target is not None:
+                        ty, tp, _ = target_angles_deg(hit_target)
+                        if tracker._active_target_id != hit_target.id:
+                            _, _, trad = target_angles_deg(hit_target)
+                            tracker.begin_engagement(
+                                hit_target.id, now_s, cam_yaw, cam_pitch, ty, tp, trad
+                            )
+                        dmg = weapon.spec.damage_head if is_hs else weapon.spec.damage_body
+                        killed, _ = director.apply_damage(hit_target.id, dmg, now_s)
+                        tracker.record_shot(
+                            now_s,
+                            cam_yaw,
+                            cam_pitch,
+                            ty,
+                            tp,
+                            hit=True,
+                            is_headshot=is_hs,
+                            killed=killed,
+                        )
+                        if killed:
+                            next_p = director.pick_primary_target(cam_yaw, cam_pitch)
+                            if next_p is not None:
+                                ny, np_, nrad = target_angles_deg(next_p)
+                                tracker.begin_engagement(
+                                    next_p.id, now_s, cam_yaw, cam_pitch, ny, np_, nrad
+                                )
+                    else:
+                        ref = director.pick_primary_target(cam_yaw, cam_pitch)
+                        ry, rp = target_angles_deg(ref)[:2] if ref is not None else (cam_yaw, cam_pitch)
+                        tracker.record_shot(
+                            now_s,
+                            cam_yaw,
+                            cam_pitch,
+                            ry,
+                            rp,
+                            hit=False,
+                            is_headshot=False,
+                            killed=False,
+                        )
+
+                    # Apply recoil kick after shot evaluation
+                    cam_pitch = max(-85.0, min(85.0, cam_pitch + kick_p))
+                    cam_yaw += kick_y
 
             spawned = director.update(dt, now_s)
             if spawned is not None and tracker._active_target_id is None:
@@ -245,10 +308,9 @@ def run_fps_round(
                         cam_yaw=cam_yaw,
                         target_yaw=ty,
                     )
-                    track_fx_cooldown = max(0.0, track_fx_cooldown - dt)
-                    if pygame.mouse.get_pressed()[0] and track_fx_cooldown <= 0.0:
-                        renderer.trigger_shot_fx(hit=(hit_t is not None), is_headshot=is_hs)
-                        track_fx_cooldown = 0.085
+
+            bloom_deg = weapon.visual_bloom_deg(is_ads=(active_mode in ("ads", "scope")))
+            spread_px = renderer.focal * math.tan(math.radians(bloom_deg))
 
             renderer.update_fx(dt)
             renderer.render(
@@ -260,6 +322,7 @@ def run_fps_round(
                 primary.id if primary else None,
                 crosshair,
                 font_xs,
+                dynamic_spread_px=spread_px,
             )
 
             if active_mode == "scope":
@@ -285,13 +348,34 @@ def run_fps_round(
                 right_str = f"[{mode_tag}]  En objetivo: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
             else:
                 acc = (tracker.total_hits / tracker.total_shots * 100.0) if tracker.total_shots else 100.0
-                right_str = f"[{mode_tag}]  Hits: {tracker.total_hits}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360 ({game_sens})"
+                right_str = f"[{mode_tag}]  Bajas: {len([e for e in tracker.engagements if e.hit])}   Precisión: {acc:.0f}%   |   {cm_per_360:.1f} cm/360"
             left_hud = font_md.render(
                 f"{round_banner or spec.name}   |   {rem_s:04.1f}s", True, (240, 246, 255)
             )
             right_hud = font_sm.render(right_str, True, (0, 235, 175))
             screen.blit(left_hud, (18, 11))
             screen.blit(right_hud, (w - right_hud.get_width() - 18, 14))
+
+            # Bottom-right Weapon / Ammo / Mechanics HUD
+            w_box = pygame.Surface((330, 58), pygame.SRCALPHA)
+            w_box.fill((12, 16, 24, 195))
+            screen.blit(w_box, (w - 348, h - 74))
+            if spec.is_continuous_track:
+                w_line1 = "TRACKING PURO — NO DISPARE"
+                w_line2 = f"Dificultad: {diff_spec.name}"
+            elif weapon.is_reloading:
+                w_line1 = f"{weapon.spec.name} — RECARGANDO ({weapon.reloading_left:.1f}s)"
+                w_line2 = "Espera a completar la recarga..."
+            elif weapon.use_ammo:
+                w_line1 = f"{weapon.spec.name}   |   {weapon.ammo}/{weapon.spec.mag_size}"
+                w_line2 = f"{diff_spec.name} · {MECHANICS_MODES[chosen_mech].name} · [R] Recargar"
+            else:
+                w_line1 = f"{weapon.spec.name}   |   Infinita"
+                w_line2 = f"{diff_spec.name} · {MECHANICS_MODES[chosen_mech].name}"
+
+            l1_col = (255, 190, 75) if weapon.is_reloading else (240, 246, 255)
+            screen.blit(font_sm.render(w_line1, True, l1_col), (w - 336, h - 68))
+            screen.blit(font_xs.render(w_line2, True, (150, 170, 200)), (w - 336, h - 42))
 
             pygame.display.flip()
 

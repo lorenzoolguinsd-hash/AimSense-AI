@@ -70,7 +70,7 @@ def test_fortnite_optimizer_uses_tracking_br_schedule_and_ads_advice():
         seen_scenarios.append(scen)
         opt.record_round(_synthetic_round(cand_cm, true_opt=28.0))
 
-    assert "smooth_track" in seen_scenarios
+    assert "pure_track" in seen_scenarios
     assert "close_box" in seen_scenarios
     assert "scope_precision" in seen_scenarios
     res = opt.finalize(game_id="fortnite", dpi=800)

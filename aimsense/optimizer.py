@@ -100,20 +100,20 @@ class SensitivityOptimizer:
 
         self.observations: List[RoundObservation] = []
         if self.game_category == "tracking_br":
-            # Rotation tailored for Fortnite / Apex / OW2: Box-Fight (X/Y) + Tracking (ADS) + Wide + Scope
+            # Fast pure-hand rotation for BR/Tracking: Pure Tracking + Box-Fight + Wide + Scope
             self._scenario_schedule = [
                 "close_box",
-                "smooth_track",
+                "pure_track",
                 "wide_flick",
                 "scope_precision",
-                "smooth_track",
+                "pure_track",
                 "close_box",
                 "strafe_peek",
-                "smooth_track",
+                "pure_track",
                 "scope_precision",
                 "close_box",
                 "wide_flick",
-                "smooth_track",
+                "pure_track",
             ]
         else:
             # Rotation tailored for Tactical FPS (Valorant / CS2 / R6)
@@ -390,7 +390,11 @@ class SensitivityOptimizer:
 
         # Compute personalized ADS (Targeting %) based on base ADS physical cm/360 & tracking bias
         base_ads_cm = self.base_cm_360 / max(0.1, self.ads_multiplier_pct / 100.0)
-        ads_obs = [o for o in self.observations if o.scenario_id == "smooth_track" or o.aim_mode == "ads"]
+        ads_obs = [
+            o
+            for o in self.observations
+            if o.scenario_id in ("pure_track", "shoot_track") or o.aim_mode == "ads"
+        ]
         if ads_obs:
             tr_bias = sum(o.overshoot_rate - o.undershoot_rate for o in ads_obs) / len(ads_obs)
             # If player over-tracked -> increase ADS cm/360 (slower); if lagged -> decrease ADS cm/360 (faster)
@@ -429,7 +433,7 @@ class SensitivityOptimizer:
 
         if game_spec.category == "tracking_br":
             if avg_acc < 68.0:
-                tips.append("Practica 'Tracking 3D & Planeo' para mantener la mira pegada en saltos y planeos con fusil/subfusil.")
+                tips.append("Practica 'Tracking Puro 3D' (sin disparo) y luego 'Tracking + Disparo' con AR para dominar planeos y saltos.")
             if avg_eff < 0.78:
                 tips.append("Entrena 'Box-Fight & Shotgun' y 'Wide Flick & Giros' para girar rápido y frenar limpio en la cabeza.")
             if not tips:
@@ -461,3 +465,138 @@ class SensitivityOptimizer:
             recommended_ads_pct=rec_ads_pct,
             recommended_scope_pct=rec_scope_pct,
         )
+
+
+@dataclass(frozen=True)
+class ProgressiveStageSpec:
+    stage_num: int
+    title: str
+    scenario_id: str
+    difficulty_id: str
+    weapon_id: str
+    mechanics_id: str
+    aim_mode: str
+    duration_s: float
+    goal_note: str
+
+
+def build_progressive_stages(game_id: str) -> List[ProgressiveStageSpec]:
+    """Build the 5-stage progressive training & sensitivity adaptation program."""
+    cat = get_game(game_id).category
+    if cat == "tracking_br":
+        return [
+            ProgressiveStageSpec(
+                stage_num=1,
+                title="Etapa 1: Control Puro (Sin arma)",
+                scenario_id="pure_track",
+                difficulty_id="easy",
+                weapon_id="none",
+                mechanics_id="pure",
+                aim_mode="ads",
+                duration_s=18.0,
+                goal_note="Tracking puro sin disparos para medir fluidez base y lag/over-track.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=2,
+                title="Etapa 2: Cadencia & Anti-Spam",
+                scenario_id="close_box",
+                difficulty_id="easy",
+                weapon_id="shotgun",
+                mechanics_id="pure",
+                aim_mode="hipfire",
+                duration_s=20.0,
+                goal_note="Escopeta semi-auto con cadencia limitada: confirma cada flick X/Y sin spamear.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=3,
+                title="Etapa 3: Control de Bloom (Ráfagas)",
+                scenario_id="strafe_peek",
+                difficulty_id="medium",
+                weapon_id="ar",
+                mechanics_id="bloom",
+                aim_mode="ads",
+                duration_s=20.0,
+                goal_note="Solo Bloom dinámico: espera el reset (first-shot) o haz ráfagas cortas con ADS.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=4,
+                title="Etapa 4: Control de Recoil (Spray)",
+                scenario_id="shoot_track",
+                difficulty_id="medium",
+                weapon_id="ar",
+                mechanics_id="recoil",
+                aim_mode="ads",
+                duration_s=22.0,
+                goal_note="Solo Recoil sobre objetivo con HP: compensa verticalmente mientras sigues el movimiento.",
+            ),
+            ProgressiveStageSpec(
+                stage_num=5,
+                title="Etapa 5: Combate Real (Recoil + Bloom + Mira)",
+                scenario_id="scope_precision",
+                difficulty_id="hard",
+                weapon_id="sniper",
+                mechanics_id="full",
+                aim_mode="scope",
+                duration_s=22.0,
+                goal_note="Nivel Pro completo con munición, recoil y bloom en mira lejana.",
+            ),
+        ]
+
+    # Tactical FPS (Valorant / CS2 / R6)
+    return [
+        ProgressiveStageSpec(
+            stage_num=1,
+            title="Etapa 1: Control Puro (Sin arma)",
+            scenario_id="pure_track",
+            difficulty_id="easy",
+            weapon_id="none",
+            mechanics_id="pure",
+            aim_mode="hipfire",
+            duration_s=18.0,
+            goal_note="Tracking puro sin clics para detectar jitter y velocidad natural de muñeca.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=2,
+            title="Etapa 2: Precisión 1-Tap (Anti-Spam)",
+            scenario_id="micro_flick",
+            difficulty_id="easy",
+            weapon_id="pistol",
+            mechanics_id="pure",
+            aim_mode="hipfire",
+            duration_s=20.0,
+            goal_note="Pistola semi-auto con cadencia real: microajustes limpios a altura de cabeza.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=3,
+            title="Etapa 3: Control de Bloom (Reset)",
+            scenario_id="wide_flick",
+            difficulty_id="medium",
+            weapon_id="ar",
+            mechanics_id="bloom",
+            aim_mode="hipfire",
+            duration_s=20.0,
+            goal_note="Solo Bloom: controla ráfagas cortas y resets al transferir entre ángulos amplios.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=4,
+            title="Etapa 4: Control de Recoil (Tracking+Disparo)",
+            scenario_id="shoot_track",
+            difficulty_id="medium",
+            weapon_id="ar",
+            mechanics_id="recoil",
+            aim_mode="hipfire",
+            duration_s=22.0,
+            goal_note="Solo Recoil sobre objetivo con HP: controla el spray en movimiento.",
+        ),
+        ProgressiveStageSpec(
+            stage_num=5,
+            title="Etapa 5: Competitivo Completo (Recoil + Bloom)",
+            scenario_id="angle_hold",
+            difficulty_id="hard",
+            weapon_id="ar",
+            mechanics_id="full",
+            aim_mode="hipfire",
+            duration_s=22.0,
+            goal_note="Nivel Pro completo con recarga, recoil y dispersión en peeks desde cobertura.",
+        ),
+    ]

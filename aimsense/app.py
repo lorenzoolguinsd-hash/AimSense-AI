@@ -17,7 +17,11 @@ from aimsense.games import (
     get_game,
     sens_to_cm360,
 )
-from aimsense.optimizer import CalibrationResult, SensitivityOptimizer
+from aimsense.optimizer import (
+    CalibrationResult,
+    SensitivityOptimizer,
+    build_progressive_stages,
+)
 from aimsense.renderer3d import RangeRenderer3D
 from aimsense.scenarios import SCENARIOS
 from aimsense.storage import (
@@ -30,6 +34,7 @@ from aimsense.storage import (
 )
 from aimsense.telemetry import RoundMetrics
 from aimsense.trainer_session import run_fps_round
+from aimsense.weapons import DIFFICULTIES, MECHANICS_MODES, WEAPONS
 
 
 # Theme palette
@@ -157,7 +162,7 @@ class AimSenseApp:
         os.environ.setdefault("SDL_MOUSE_RELATIVE_SPEED_SCALE", "1.0")
 
         pygame.init()
-        pygame.display.set_caption("AimSense AI — Asistente Personal de Sensibilidad & Puntería Táctica")
+        pygame.display.set_caption("AimSense Lab — Calibración Bayesiana & Entrenamiento Progresivo")
         self.width, self.height = 1220, 760
         self.screen = pygame.display.set_mode((self.width, self.height))
         self.clock = pygame.time.Clock()
@@ -174,6 +179,9 @@ class AimSenseApp:
 
         # Training state
         self.selected_scenario: str = "micro_flick"
+        self.selected_difficulty: str = "medium"
+        self.selected_weapon: str = SCENARIOS["micro_flick"].default_weapon
+        self.selected_mechanics: str = DIFFICULTIES["medium"].default_mechanics
         self.train_duration_s: float = 45.0
         self.last_round_metrics: Optional[RoundMetrics] = None
 
@@ -303,22 +311,30 @@ class AimSenseApp:
         # Pick default scenario suited to this game's genre
         cat = get_game(new_game_id).category
         if cat == "tracking_br" and self.selected_scenario in ("micro_flick", "angle_hold"):
-            self.selected_scenario = "smooth_track"
-        elif cat == "tactical" and self.selected_scenario in ("smooth_track", "close_box"):
-            self.selected_scenario = "micro_flick"
+            self._select_scenario("pure_track")
+        elif cat == "tactical" and self.selected_scenario in ("pure_track", "shoot_track", "close_box"):
+            self._select_scenario("micro_flick")
         self.status_msg = f"Juego activo: {get_game(new_game_id).name} ({self.profile.cm_per_360:.1f} cm/360)"
+
+    def _select_scenario(self, scenario_id: str) -> None:
+        self.selected_scenario = scenario_id
+        spec = SCENARIOS.get(scenario_id, SCENARIOS["micro_flick"])
+        if self.selected_weapon not in spec.allowed_weapons:
+            self.selected_weapon = spec.default_weapon
+        if spec.is_continuous_track:
+            self.selected_weapon = "none"
 
     def _draw_header(self, mouse_pos: Tuple[int, int]) -> List[Tuple[str, Button]]:
         pygame.draw.rect(self.screen, (18, 23, 34), (0, 0, self.width, 64))
         pygame.draw.line(self.screen, BORDER, (0, 64), (self.width, 64), 1)
 
         brand = self.font_h1.render("AimSense", True, TEXT)
-        ai_tag = self.font_h1.render("AI", True, ACCENT)
+        ai_tag = self.font_h1.render("LAB", True, ACCENT)
         self.screen.blit(brand, (24, 15))
         self.screen.blit(ai_tag, (24 + brand.get_width() + 6, 15))
 
         tabs = [
-            ("ai", "Asistente IA"),
+            ("ai", "Calibración"),
             ("train", "Entrenamiento"),
             ("converter", "Conversor"),
             ("analytics", "Analíticas"),
@@ -424,13 +440,14 @@ class AimSenseApp:
             pygame.draw.circle(self.screen, BLUE, (px, py), 5)
             pygame.draw.circle(self.screen, TEXT, (px, py), 5, 1)
 
-    def _run_ai_calibration_flow(self) -> None:
-        """Execute the multi-round adaptive Bayesian calibration with inter-round feedback."""
-        # Auto-apply any edited values from the quick AI tab form before starting
+    def _run_ai_calibration_flow(self, progressive: bool = False) -> None:
+        """Execute either the 5-stage Progressive Program or Fast Pure-Hand Bayesian Calibration."""
         self._apply_inline_inputs(from_ai_tab=True)
+        stages = build_progressive_stages(self.profile.game_id) if progressive else []
+        total_rounds = len(stages) if progressive else self.profile.calibration_rounds
         opt = SensitivityOptimizer(
             base_cm_360=self.profile.cm_per_360,
-            total_rounds=self.profile.calibration_rounds,
+            total_rounds=total_rounds,
             game_id=self.profile.game_id,
             y_axis_ratio=self.profile.y_axis_ratio,
             ads_multiplier_pct=self.profile.ads_multiplier_pct,
@@ -441,15 +458,32 @@ class AimSenseApp:
 
         while not opt.is_complete:
             cand_cm, rationale = opt.suggest_next_cm360()
-            scen_id = opt.next_scenario()
-            scen = SCENARIOS[scen_id]
             r_num = opt.current_round
-            banner = f"Calibración IA — Ronda {r_num}/{opt.total_rounds}: {scen.name}"
-            round_aim_mode = (
-                "ads"
-                if (game_spec.category == "tracking_br" and scen_id == "smooth_track")
-                else "auto"
-            )
+            if progressive:
+                st = stages[r_num - 1]
+                scen_id = st.scenario_id
+                scen = SCENARIOS[scen_id]
+                banner = st.title
+                round_rationale = f"{st.goal_note} | {rationale}"
+                diff_id = st.difficulty_id
+                weap_id = st.weapon_id
+                mech_id = st.mechanics_id
+                round_aim_mode = st.aim_mode
+                dur_s = st.duration_s
+            else:
+                scen_id = opt.next_scenario()
+                scen = SCENARIOS[scen_id]
+                banner = f"Calibración Rápida — Ronda {r_num}/{opt.total_rounds}: {scen.name}"
+                round_rationale = rationale
+                diff_id = "easy"
+                weap_id = scen.default_weapon
+                mech_id = "pure"
+                round_aim_mode = (
+                    "ads"
+                    if (game_spec.category == "tracking_br" and scen_id == "pure_track")
+                    else "auto"
+                )
+                dur_s = scen.calibration_duration_s
 
             metrics = run_fps_round(
                 self.screen,
@@ -458,14 +492,17 @@ class AimSenseApp:
                 cm_per_360=cand_cm,
                 dpi=self.profile.dpi,
                 game_id=self.profile.game_id,
-                duration_s=scen.calibration_duration_s,
+                duration_s=dur_s,
                 crosshair=crosshair,
                 round_banner=banner,
-                rationale=rationale,
+                rationale=round_rationale,
                 y_axis_ratio=self.profile.y_axis_ratio,
                 ads_multiplier_pct=self.profile.ads_multiplier_pct,
                 scope_multiplier_pct=self.profile.scope_multiplier_pct,
                 aim_mode=round_aim_mode,
+                weapon_id=weap_id,
+                difficulty_id=diff_id,
+                mechanics_id=mech_id,
             )
             if metrics is None:
                 self.status_msg = "Calibración cancelada."
@@ -574,10 +611,10 @@ class AimSenseApp:
                 pygame.draw.rect(self.screen, CARD, c, border_radius=12)
                 pygame.draw.rect(self.screen, BORDER, c, 1, border_radius=12)
 
-            self.screen.blit(self.font_h1.render("Buscador IA de Sensibilidad", True, TEXT), (55, 114))
+            self.screen.blit(self.font_h1.render("Programa Progresivo & Calibración", True, TEXT), (55, 114))
             draw_wrapped_text(
                 self.screen,
-                "Motor adaptativo 100% local y gratuito (Optimización Bayesiana + Biomecánica) que adapta las pruebas según el género de tu juego.",
+                "Motor Bayesiano local que ajusta tu sensibilidad por etapas mientras escalas en complejidad real de disparo.",
                 55,
                 156,
                 510,
@@ -585,31 +622,36 @@ class AimSenseApp:
                 MUTED,
             )
 
-            mode_label = (
-                "Battle Royale / Tracking (Box-Fight, Tracking 3D, Wide Flick, Strafe)"
-                if gspec.category == "tracking_br"
-                else "FPS Táctico (Micro-Flick, Angle Hold, Wide Flick, Strafe)"
-            )
             steps_info = [
-                ("1. Juego y Línea Base", f"{gspec.name} — parte desde {format_sens(self.profile.current_game_sens, self.profile.game_id)} ({self.profile.cm_per_360:.1f} cm/360) @ {int(self.profile.dpi)} DPI."),
-                ("2. Suite Adaptada", f"Perfil activo: {mode_label}."),
-                ("3. Telemetría Biomecánica", "Mide overshoot, undershoot, micro-jitter, eficiencia de trazo, % en objetivo y TTK."),
-                ("4. Diagnóstico Multi-Juego", "Calcula tu punto óptimo en cm/360 y lo traduce exacto a Fortnite, Valorant, CS2, Apex, OW2 y R6."),
+                ("Etapa 1 · Control Puro", "Tracking puro sin disparos: mide fluidez base y ajusta tu cm/360."),
+                ("Etapa 2 · Cadencia Anti-Spam", "Tiros semi-auto con bloqueo de cadencia para confirmar flicks X/Y."),
+                ("Etapa 3 · Control de Bloom", "Solo dispersión dinámica (first-shot accuracy + ráfagas) en ADS."),
+                ("Etapa 4 · Control de Recoil", "Tracking + Disparo sobre objetivos con HP compensando retroceso."),
+                ("Etapa 5 · Combate Pro (Recoil + Bloom)", "Dificultad alta con munición, recarga y mira lejana."),
             ]
-            sy = 224
+            sy = 216
             for head, desc in steps_info:
                 self.screen.blit(self.font_h2.render(head, True, ACCENT), (55, sy))
-                sy = draw_wrapped_text(self.screen, desc, 55, sy + 25, 510, self.font_sm, TEXT) + 12
+                sy = draw_wrapped_text(self.screen, desc, 55, sy + 24, 510, self.font_sm, TEXT) + 7
 
-            start_btn = Button(
-                pygame.Rect(55, 622, 510, 52),
-                f"Iniciar Calibración IA para {gspec.name} ({self.profile.calibration_rounds} rondas)",
+            prog_btn = Button(
+                pygame.Rect(55, 574, 510, 50),
+                f"Iniciar Programa Progresivo (5 Etapas · {gspec.name})",
                 bg=ACCENT_DARK,
                 border=ACCENT,
             )
-            start_btn.draw(self.screen, self.font_h2, start_btn.hit(mpos))
-            if start_btn.hit(mpos):
-                actions.append(("start_cal", self._run_ai_calibration_flow))
+            fast_btn = Button(
+                pygame.Rect(55, 634, 510, 42),
+                f"Calibración Rápida Bayesiana ({self.profile.calibration_rounds} rondas · Sin recoil)",
+                bg=CARD_ALT,
+                border=BLUE,
+            )
+            prog_btn.draw(self.screen, self.font_h2, prog_btn.hit(mpos))
+            fast_btn.draw(self.screen, self.font_sm, fast_btn.hit(mpos))
+            if prog_btn.hit(mpos):
+                actions.append(("start_prog", lambda: self._run_ai_calibration_flow(progressive=True)))
+            if fast_btn.hit(mpos):
+                actions.append(("start_cal", lambda: self._run_ai_calibration_flow(progressive=False)))
 
             # Right card: Quick Game Switcher + Inline 4-value form + Recent Calibrations
             self.screen.blit(self.font_h2.render("Selecciona tu Juego", True, TEXT), (642, 110))
@@ -784,6 +826,9 @@ class AimSenseApp:
             y_axis_ratio=self.profile.y_axis_ratio,
             ads_multiplier_pct=self.profile.ads_multiplier_pct,
             scope_multiplier_pct=self.profile.scope_multiplier_pct,
+            weapon_id=self.selected_weapon,
+            difficulty_id=self.selected_difficulty,
+            mechanics_id=self.selected_mechanics,
         )
         if m is not None:
             self.last_round_metrics = m
@@ -794,17 +839,17 @@ class AimSenseApp:
         actions: List[Tuple[str, Callable[[], None]]] = []
         gspec = get_game(self.profile.game_id)
         self.screen.blit(
-            self.font_h1.render(f"Entrenamiento — {gspec.name} (FOV {gspec.default_hfov}°)", True, TEXT),
-            (32, 86),
+            self.font_h1.render(f"Entrenamiento Libre — {gspec.name} (FOV {gspec.default_hfov}°)", True, TEXT),
+            (32, 82),
         )
 
-        # Scenario cards in a compact 2-column grid on left (fits 7-8 cards cleanly)
+        # 8 Scenario cards in a 2-column x 4-row grid on left
         col_w, row_h = 276, 134
         for idx, (sid, spec) in enumerate(SCENARIOS.items()):
             col_i = idx % 2
             row_i = idx // 2
             cx = 32 + col_i * (col_w + 14)
-            cy = 128 + row_i * (row_h + 10)
+            cy = 124 + row_i * (row_h + 10)
             sel = self.selected_scenario == sid
             is_rec = spec.recommended_for in ("all", gspec.category)
             rect = pygame.Rect(cx, cy, col_w, row_h)
@@ -819,22 +864,77 @@ class AimSenseApp:
             draw_wrapped_text(self.screen, spec.description, cx + 12, cy + 56, col_w - 24, self.font_sm, MUTED, line_gap=2)
 
             if rect.collidepoint(mpos):
-                actions.append((f"sel_{sid}", lambda s=sid: setattr(self, "selected_scenario", s)))
+                actions.append((f"sel_{sid}", lambda s=sid: self._select_scenario(s)))
 
-        # Right panel: Launch + last session telemetry
-        r_card = pygame.Rect(620, 132, 570, 538)
+        # Right panel: Difficulty, Weapon, Mechanics, Duration + Last round telemetry
+        r_card = pygame.Rect(620, 124, 570, 586)
         pygame.draw.rect(self.screen, CARD, r_card, border_radius=12)
         pygame.draw.rect(self.screen, BORDER, r_card, 1, border_radius=12)
 
         spec = SCENARIOS[self.selected_scenario]
-        self.screen.blit(self.font_h2.render(f"Escenario: {spec.name}", True, TEXT), (646, 154))
-        self.screen.blit(self.font_body.render("Duración de ronda:", True, MUTED), (646, 198))
+        self.screen.blit(self.font_h2.render(f"Escenario: {spec.name}", True, TEXT), (642, 138))
 
-        dx = 795
+        # Difficulty selector
+        self.screen.blit(self.font_sm.render("Dificultad:", True, MUTED), (642, 174))
+        dx = 740
+        for did, dspec in DIFFICULTIES.items():
+            active = self.selected_difficulty == did
+            b = Button(
+                pygame.Rect(dx, 168, 134, 30),
+                dspec.name,
+                bg=ACCENT_DARK if active else CARD_ALT,
+                border=ACCENT if active else BORDER,
+            )
+            b.draw(self.screen, self.font_sm, b.hit(mpos))
+            if b.hit(mpos):
+                def pick_diff(d=did, dm=dspec.default_mechanics) -> None:
+                    self.selected_difficulty = d
+                    self.selected_mechanics = dm
+                actions.append((f"diff_{did}", pick_diff))
+            dx += 142
+
+        # Weapon selector
+        self.screen.blit(self.font_sm.render("Arma:", True, MUTED), (642, 214))
+        wx = 740
+        for wid in spec.allowed_weapons:
+            wspec = WEAPONS[wid]
+            active = self.selected_weapon == wid
+            short_name = "Sin arma" if wid == "none" else wspec.name.split(" (")[0]
+            b = Button(
+                pygame.Rect(wx, 208, 134, 30),
+                short_name,
+                bg=(34, 88, 145) if active else CARD_ALT,
+                border=BLUE if active else BORDER,
+            )
+            b.draw(self.screen, self.font_sm, b.hit(mpos))
+            if b.hit(mpos):
+                actions.append((f"weap_{wid}", lambda w=wid: setattr(self, "selected_weapon", w)))
+            wx += 142
+
+        # Mechanics mode selector (Pure / Bloom only / Recoil only / Full)
+        self.screen.blit(self.font_sm.render("Regla:", True, MUTED), (642, 254))
+        mx = 740
+        short_mech = {"pure": "Puro", "bloom": "Solo Bloom", "recoil": "Solo Recoil", "full": "Completo"}
+        for mid in ("pure", "bloom", "recoil", "full"):
+            active = self.selected_mechanics == mid
+            b = Button(
+                pygame.Rect(mx, 248, 102, 30),
+                short_mech[mid],
+                bg=ACCENT_DARK if active else CARD_ALT,
+                border=ACCENT if active else BORDER,
+            )
+            b.draw(self.screen, self.font_sm, b.hit(mpos))
+            if b.hit(mpos):
+                actions.append((f"mech_{mid}", lambda m=mid: setattr(self, "selected_mechanics", m)))
+            mx += 108
+
+        # Duration selector
+        self.screen.blit(self.font_sm.render("Duración:", True, MUTED), (642, 294))
+        tx = 740
         for dur in (30.0, 45.0, 60.0):
             active = abs(self.train_duration_s - dur) < 0.1
             b = Button(
-                pygame.Rect(dx, 192, 74, 32),
+                pygame.Rect(tx, 288, 74, 30),
                 f"{int(dur)}s",
                 bg=ACCENT_DARK if active else CARD_ALT,
                 border=ACCENT if active else BORDER,
@@ -842,10 +942,10 @@ class AimSenseApp:
             b.draw(self.screen, self.font_sm, b.hit(mpos))
             if b.hit(mpos):
                 actions.append((f"dur_{dur}", lambda d=dur: setattr(self, "train_duration_s", d)))
-            dx += 84
+            tx += 84
 
         launch_btn = Button(
-            pygame.Rect(646, 248, 518, 50),
+            pygame.Rect(642, 334, 524, 46),
             f"Jugar {spec.name} ({int(self.train_duration_s)}s)",
             bg=ACCENT_DARK,
             border=ACCENT,
@@ -854,16 +954,16 @@ class AimSenseApp:
         if launch_btn.hit(mpos):
             actions.append(("launch_train", self._launch_training))
 
-        pygame.draw.line(self.screen, BORDER, (646, 322), (1164, 322), 1)
-        self.screen.blit(self.font_h2.render("Última Ronda Completada", True, TEXT), (646, 340))
+        pygame.draw.line(self.screen, BORDER, (642, 396), (1166, 396), 1)
+        self.screen.blit(self.font_h2.render("Última Ronda Completada", True, TEXT), (642, 410))
 
         if self.last_round_metrics is None:
             draw_wrapped_text(
                 self.screen,
-                "Completa una ronda para ver tu desglose biomecánico completo: Score, TTK, Overshoot, Undershoot, Jitter y Eficiencia de Trazo.",
-                646,
-                384,
-                510,
+                "Completa una ronda para ver tu desglose biomecánico completo: Score, TTK, Overshoot, Undershoot, Jitter, Eficiencia de Trazo y Anti-Spam.",
+                642,
+                448,
+                520,
                 self.font_body,
                 MUTED,
             )
@@ -886,14 +986,14 @@ class AimSenseApp:
                     ("Overshoot / Undershoot", f"{m.overshoot_rate*100:.0f}% ({m.avg_overshoot_deg:.1f}°)  /  {m.undershoot_rate*100:.0f}% ({m.avg_undershoot_deg:.1f}°)", WARN),
                     ("Eficiencia de Trazo", f"{m.avg_path_efficiency*100:.1f}%", BLUE),
                     ("Micro-Jitter", f"{m.jitter_index:.2f} rev/objetivo", TEXT),
-                    ("Objetivos Eliminados", f"{m.targets_hit} hits ({m.shots_fired} disparos)", MUTED),
+                    ("Bajas / Disparos / Spam", f"{m.targets_hit} bajas · {m.shots_fired} tiros · {m.spam_attempts} spam", MUTED),
                 ]
-            ry = 382
+            ry = 446
             for k, v, col in rows:
-                self.screen.blit(self.font_body.render(k, True, MUTED), (646, ry))
+                self.screen.blit(self.font_body.render(k, True, MUTED), (642, ry))
                 vs = self.font_mono.render(v, True, col)
-                self.screen.blit(vs, (1164 - vs.get_width(), ry))
-                ry += 36
+                self.screen.blit(vs, (1166 - vs.get_width(), ry))
+                ry += 34
 
         return actions
 
