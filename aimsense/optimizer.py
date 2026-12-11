@@ -1,0 +1,406 @@
+"""Local Bayesian + Biomechanical AI Sensitivity Optimizer (100% offline, NumPy)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import List, Optional, Tuple
+
+import numpy as np
+
+from aimsense.games import cm360_to_sens, format_sens, get_game
+from aimsense.telemetry import RoundMetrics
+
+
+def _norm_cdf(z: np.ndarray) -> np.ndarray:
+    """Standard normal CDF using math.erf (no scipy dependency required)."""
+    return 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0)))
+
+
+def _norm_pdf(z: np.ndarray) -> np.ndarray:
+    """Standard normal PDF."""
+    return np.exp(-0.5 * z * z) / math.sqrt(2.0 * math.pi)
+
+
+@dataclass
+class RoundObservation:
+    round_index: int
+    cm_per_360: float
+    scenario_id: str
+    score: float
+    accuracy_pct: float
+    headshot_pct: float
+    avg_ttk_ms: float
+    avg_reaction_ms: float
+    overshoot_rate: float
+    undershoot_rate: float
+    path_efficiency: float
+    jitter_index: float
+
+
+@dataclass
+class CalibrationResult:
+    optimal_cm_360: float
+    baseline_cm_360: float
+    confidence_pct: float
+    best_observed_cm_360: float
+    best_observed_score: float
+    predicted_peak_score: float
+    curve_cm: List[float]
+    curve_mean: List[float]
+    curve_std: List[float]
+    observations: List[RoundObservation]
+    diagnosis_lines: List[str]
+    training_tips: List[str]
+
+
+class SensitivityOptimizer:
+    """Adaptive local optimizer combining 1D Gaussian Process BO with aim biomechanics."""
+
+    def __init__(
+        self,
+        base_cm_360: float,
+        total_rounds: int = 7,
+        min_cm: Optional[float] = None,
+        max_cm: Optional[float] = None,
+        game_id: str = "valorant",
+    ) -> None:
+        self.game_id = game_id
+        self.game_category = get_game(game_id).category
+        self.base_cm_360 = float(np.clip(base_cm_360, 12.0, 95.0))
+        self.total_rounds = max(5, min(12, total_rounds))
+
+        if self.game_category == "tracking_br":
+            default_min = max(12.0, self.base_cm_360 * 0.48)
+            default_max = min(72.0, self.base_cm_360 * 1.85)
+        else:
+            default_min = max(15.0, self.base_cm_360 * 0.52)
+            default_max = min(92.0, self.base_cm_360 * 1.92)
+
+        raw_min = min_cm if min_cm is not None else default_min
+        raw_max = max_cm if max_cm is not None else default_max
+        self.min_cm = round(float(raw_min), 1)
+        self.max_cm = round(float(raw_max), 1)
+        if self.max_cm - self.min_cm < 12.0:
+            self.min_cm = round(max(12.0, self.base_cm_360 - 8.0), 1)
+            self.max_cm = round(min(95.0, self.base_cm_360 + 14.0), 1)
+
+        self.observations: List[RoundObservation] = []
+        if self.game_category == "tracking_br":
+            # Rotation tailored for Fortnite / Apex / Overwatch 2 (close box/shotgun + 3D tracking + wide turns)
+            self._scenario_schedule = [
+                "close_box",
+                "smooth_track",
+                "wide_flick",
+                "strafe_peek",
+                "smooth_track",
+                "close_box",
+                "wide_flick",
+                "smooth_track",
+                "close_box",
+                "strafe_peek",
+                "wide_flick",
+                "smooth_track",
+            ]
+        else:
+            # Rotation tailored for Tactical FPS (Valorant / CS2 / R6)
+            self._scenario_schedule = [
+                "micro_flick",
+                "angle_hold",
+                "micro_flick",
+                "wide_flick",
+                "strafe_peek",
+                "micro_flick",
+                "angle_hold",
+                "strafe_peek",
+                "wide_flick",
+                "micro_flick",
+                "angle_hold",
+                "micro_flick",
+            ]
+
+    @property
+    def current_round(self) -> int:
+        return len(self.observations) + 1
+
+    @property
+    def is_complete(self) -> bool:
+        return len(self.observations) >= self.total_rounds
+
+    def next_scenario(self) -> str:
+        idx = min(len(self.observations), len(self._scenario_schedule) - 1)
+        return self._scenario_schedule[idx]
+
+    def record_round(self, metrics: RoundMetrics) -> RoundObservation:
+        obs = RoundObservation(
+            round_index=len(self.observations) + 1,
+            cm_per_360=metrics.cm_per_360,
+            scenario_id=metrics.scenario_id,
+            score=metrics.composite_score,
+            accuracy_pct=metrics.accuracy_pct,
+            headshot_pct=metrics.headshot_pct,
+            avg_ttk_ms=metrics.avg_ttk_ms,
+            avg_reaction_ms=metrics.avg_reaction_ms,
+            overshoot_rate=metrics.overshoot_rate,
+            undershoot_rate=metrics.undershoot_rate,
+            path_efficiency=metrics.avg_path_efficiency,
+            jitter_index=metrics.jitter_index,
+        )
+        self.observations.append(obs)
+        return obs
+
+    def _fit_gp(
+        self, grid_x: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, float, float]:
+        """Fit a 1D RBF Gaussian Process over log(cm/360) -> composite_score."""
+        xs = np.array([math.log(o.cm_per_360) for o in self.observations], dtype=np.float64)
+        ys = np.array([o.score for o in self.observations], dtype=np.float64)
+
+        y_mean = float(np.mean(ys))
+        y_std = float(np.std(ys))
+        if y_std < 2.5:
+            y_std = 2.5
+        y_norm = (ys - y_mean) / y_std
+
+        # Length scale in log(cm/360): ~0.24 corresponds to roughly +/- 27% cm/360 smoothness
+        length_scale = 0.24
+        sigma_f2 = 1.0
+        noise_var = 0.08
+
+        diff_xx = xs[:, None] - xs[None, :]
+        K = sigma_f2 * np.exp(-0.5 * (diff_xx / length_scale) ** 2)
+        K += (noise_var + 1e-6) * np.eye(len(xs))
+
+        diff_gx = grid_x[:, None] - xs[None, :]
+        K_star = sigma_f2 * np.exp(-0.5 * (diff_gx / length_scale) ** 2)
+
+        alpha = np.linalg.solve(K, y_norm)
+        mu_norm = K_star @ alpha
+
+        v = np.linalg.solve(K, K_star.T)
+        var_norm = np.maximum(1e-5, sigma_f2 - np.sum(K_star.T * v, axis=0))
+        std_norm = np.sqrt(var_norm)
+
+        mu = mu_norm * y_std + y_mean
+        std = std_norm * y_std
+        return mu, std, y_mean, y_std
+
+    def _biomechanical_bias(self) -> float:
+        """
+        Return directional bias in [-1, +1]:
+        > 0 means player overshoots/jitters -> prefer SLOWER sens (higher cm/360).
+        < 0 means player undershoots/is sluggish -> prefer FASTER sens (lower cm/360).
+        """
+        if not self.observations:
+            return 0.0
+        recent = self.observations[-3:]
+        ov = sum(o.overshoot_rate for o in recent) / len(recent)
+        un = sum(o.undershoot_rate for o in recent) / len(recent)
+        jit = sum(o.jitter_index for o in recent) / len(recent)
+        bias = (ov - un) * 1.4 + max(0.0, (jit - 1.2) * 0.22)
+        return float(np.clip(bias, -1.0, 1.0))
+
+    def suggest_next_cm360(self) -> Tuple[float, str]:
+        """Suggest the next cm/360 sensitivity to test and a short Spanish rationale."""
+        n = len(self.observations)
+        if n == 0:
+            return round(self.base_cm_360, 1), "Ronda 1: Evaluando tu sensibilidad base actual."
+
+        if n == 1:
+            o0 = self.observations[0]
+            bias = o0.overshoot_rate - o0.undershoot_rate + max(0.0, (o0.jitter_index - 1.3) * 0.2)
+            if bias >= 0.05:
+                cand = min(self.max_cm, self.base_cm_360 * 1.28)
+                reason = (
+                    f"Detecté overshoot ({int(o0.overshoot_rate*100)}%) o jitter; "
+                    "probando una sensibilidad más baja (más control)."
+                )
+            else:
+                cand = max(self.min_cm, self.base_cm_360 * 0.78)
+                reason = (
+                    f"Detecté undershoot ({int(o0.undershoot_rate*100)}%) o margen de velocidad; "
+                    "probando una sensibilidad más alta."
+                )
+            return round(cand, 1), reason
+
+        if n == 2:
+            c0 = self.observations[0].cm_per_360
+            c1 = self.observations[1].cm_per_360
+            # Test the opposite bracket from round 2
+            if c1 > c0:
+                cand = max(self.min_cm, self.base_cm_360 * 0.76)
+                reason = "Explorando el extremo más rápido para acotar tu curva óptima."
+            else:
+                cand = min(self.max_cm, self.base_cm_360 * 1.30)
+                reason = "Explorando el extremo más lento para acotar tu curva óptima."
+            return round(cand, 1), reason
+
+        # Fit Gaussian Process over log(cm/360)
+        grid_x = np.linspace(math.log(self.min_cm), math.log(self.max_cm), 120)
+        mu, std, _, _ = self._fit_gp(grid_x)
+
+        # Final round: verification run at the predicted optimum
+        if n == self.total_rounds - 1:
+            best_idx = int(np.argmax(mu))
+            cand_cm = float(math.exp(grid_x[best_idx]))
+            return (
+                round(cand_cm, 1),
+                "Ronda final de verificación en el punto óptimo estimado por el modelo Bayesiano.",
+            )
+
+        # Expected Improvement (EI) acquisition with gentle biomechanical guidance
+        best_y = max(o.score for o in self.observations)
+        xi = 1.2  # exploration trade-off
+        imp = mu - best_y - xi
+        z = np.where(std > 1e-6, imp / std, 0.0)
+        ei = np.where(std > 1e-6, imp * _norm_cdf(z) + std * _norm_pdf(z), 0.0)
+
+        # Apply biomechanical prior multiplier around current best cm/360
+        best_obs = max(self.observations, key=lambda o: o.score)
+        bio_bias = self._biomechanical_bias()
+        log_best = math.log(best_obs.cm_per_360)
+        direction_weight = 1.0 + 0.18 * bio_bias * np.tanh((grid_x - log_best) / 0.18)
+        ei_guided = ei * np.maximum(0.4, direction_weight)
+
+        # Avoid re-testing almost identical cm/360 during exploration
+        tested_x = np.array([math.log(o.cm_per_360) for o in self.observations])
+        min_dist = np.min(np.abs(grid_x[:, None] - tested_x[None, :]), axis=1)
+        ei_guided = np.where(min_dist > 0.04, ei_guided, ei_guided * 0.15)
+
+        if float(np.max(ei_guided)) <= 1e-6:
+            idx = int(np.argmax(mu + 0.4 * std))
+        else:
+            idx = int(np.argmax(ei_guided))
+
+        cand_cm = float(math.exp(grid_x[idx]))
+        if bio_bias > 0.15:
+            hint = "priorizando estabilidad ante overshoot/jitter"
+        elif bio_bias < -0.15:
+            hint = "compensando undershoot para acelerar tus flicks"
+        else:
+            hint = "refinando el pico de la curva Bayesiana"
+        return round(cand_cm, 1), f"Búsqueda Bayesiana (EI): {hint}."
+
+    def finalize(self, game_id: str, dpi: float) -> CalibrationResult:
+        """Compute optimal sensitivity, confidence, curve data, and AI coach diagnosis."""
+        if not self.observations:
+            raise ValueError("No hay rondas registradas para calcular la sensibilidad óptima.")
+
+        grid_x = np.linspace(math.log(self.min_cm), math.log(self.max_cm), 120)
+        mu, std, _, _ = self._fit_gp(grid_x)
+        grid_cm = np.exp(grid_x)
+
+        peak_idx = int(np.argmax(mu))
+        gp_opt_cm = float(grid_cm[peak_idx])
+        pred_peak_score = float(mu[peak_idx])
+
+        best_obs = max(self.observations, key=lambda o: o.score)
+
+        # Blend GP peak with best observed weighted by local neighborhood support
+        # and apply a subtle biomechanical trim (max +/- 3%)
+        top_sorted = sorted(self.observations, key=lambda o: o.score, reverse=True)[:2]
+        avg_ov_top = sum(o.overshoot_rate for o in top_sorted) / len(top_sorted)
+        avg_un_top = sum(o.undershoot_rate for o in top_sorted) / len(top_sorted)
+        trim = np.clip((avg_ov_top - avg_un_top) * 0.06, -0.03, 0.03)
+
+        optimal_cm = float(
+            np.clip(
+                (0.72 * gp_opt_cm + 0.28 * best_obs.cm_per_360) * (1.0 + trim),
+                self.min_cm,
+                self.max_cm,
+            )
+        )
+
+        # Confidence calculation (0..99%)
+        prior_std = max(3.5, float(np.std([o.score for o in self.observations])) + 2.0)
+        local_std = float(std[peak_idx])
+        uncertainty_reduction = max(0.0, min(1.0, 1.0 - local_std / (prior_std * 1.15)))
+        coverage_factor = min(1.0, len(self.observations) / max(5.0, float(self.total_rounds)))
+        confidence = round(float(np.clip((0.45 + 0.50 * uncertainty_reduction) * coverage_factor * 100.0, 35.0, 97.0)), 1)
+
+        game_spec = get_game(game_id)
+        opt_sens = cm360_to_sens(optimal_cm, dpi, game_id)
+        base_sens = cm360_to_sens(self.base_cm_360, dpi, game_id)
+        delta_pct = ((optimal_cm - self.base_cm_360) / self.base_cm_360) * 100.0
+
+        # Build detailed Spanish diagnosis
+        diagnosis: List[str] = []
+        if abs(delta_pct) < 4.0:
+            diagnosis.append(
+                f"Tu sensibilidad actual ({format_sens(base_sens, game_id)} en {game_spec.name}) ya está muy cerca de tu zona óptima ({optimal_cm:.1f} cm/360)."
+            )
+        elif delta_pct > 0:
+            diagnosis.append(
+                f"Conviene BAJAR tu sensibilidad un {abs(delta_pct):.1f}% (de {self.base_cm_360:.1f} a {optimal_cm:.1f} cm/360 -> {format_sens(opt_sens, game_id)} en {game_spec.name} @ {int(dpi)} DPI)."
+            )
+        else:
+            diagnosis.append(
+                f"Conviene SUBIR tu sensibilidad un {abs(delta_pct):.1f}% (de {self.base_cm_360:.1f} a {optimal_cm:.1f} cm/360 -> {format_sens(opt_sens, game_id)} en {game_spec.name} @ {int(dpi)} DPI)."
+            )
+
+        # Compare fast vs slow rounds biomechanics
+        faster = [o for o in self.observations if o.cm_per_360 < optimal_cm * 0.92]
+        slower = [o for o in self.observations if o.cm_per_360 > optimal_cm * 1.08]
+        if faster:
+            ov_f = sum(o.overshoot_rate for o in faster) / len(faster) * 100.0
+            jit_f = sum(o.jitter_index for o in faster) / len(faster)
+            diagnosis.append(
+                f"En sensibilidades más rápidas (<{optimal_cm*0.92:.1f} cm/360) tuviste {ov_f:.0f}% de overshoot y un jitter de {jit_f:.2f} rev/objetivo."
+            )
+        if slower:
+            un_s = sum(o.undershoot_rate for o in slower) / len(slower) * 100.0
+            ttk_s = sum(o.avg_ttk_ms for o in slower) / len(slower)
+            diagnosis.append(
+                f"En sensibilidades más lentas (>{optimal_cm*1.08:.1f} cm/360) apareció {un_s:.0f}% de undershoot con TTK promedio de {ttk_s:.0f} ms."
+            )
+
+        diagnosis.append(
+            f"Tu mejor rendimiento medido fue {best_obs.score:.1f}/100 en {best_obs.cm_per_360:.1f} cm/360 "
+            f"({best_obs.accuracy_pct:.1f}% precisión, {best_obs.path_efficiency*100:.0f}% control/eficiencia de trazo)."
+        )
+
+        if game_id == "fortnite":
+            # Recommend ADS Targeting % and Scope % for Fortnite based on optimal hipfire speed
+            ads_pct = 45.0 if optimal_cm < 27.0 else (52.0 if optimal_cm < 38.0 else 60.0)
+            scope_pct = round(ads_pct * 0.95, 0)
+            diagnosis.append(
+                f"Fortnite X/Y: {opt_sens:.1f}% | Recomendado Apuntado (ADS): {ads_pct:.0f}% y Mira (Scope): {scope_pct:.0f}% para control de AR/SMG."
+            )
+
+        # Training tips based on game genre & weaknesses
+        tips: List[str] = []
+        avg_acc = sum(o.accuracy_pct for o in self.observations) / len(self.observations)
+        avg_eff = sum(o.path_efficiency for o in self.observations) / len(self.observations)
+        avg_hs = sum(o.headshot_pct for o in self.observations) / len(self.observations)
+
+        if game_spec.category == "tracking_br":
+            if avg_acc < 68.0:
+                tips.append("Practica 'Tracking 3D & Planeo' para mantener la mira pegada en saltos y planeos con fusil/subfusil.")
+            if avg_eff < 0.78:
+                tips.append("Entrena 'Box-Fight & Shotgun' y 'Wide Flick & Giros' para girar rápido y frenar limpio en la cabeza.")
+            if not tips:
+                tips.append("Gran balance entre tracking y flicks cercanos: prueba esta sensibilidad 5–7 días en Fortnite/BR sin modificarla.")
+        else:
+            if avg_acc < 78.0:
+                tips.append("Prioriza confirmar el centro del objetivo antes de disparar en 'Micro-Flick (Sixshot)' para subir de 80% de precisión.")
+            if avg_eff < 0.78:
+                tips.append("Trabaja trazos rectos entre objetivos ('Wide Flick & Giros') relajando la muñeca para evitar curvas innecesarias.")
+            if avg_hs < 60.0:
+                tips.append("Mantén la mira a altura de cabeza en 'Angle Hold' y 'Strafe Peek' para maximizar headshots al primer disparo.")
+            if not tips:
+                tips.append("Excelente control biomecánico: mantén esta sensibilidad al menos 5-7 días sin cambiarla para consolidar memoria muscular.")
+
+        return CalibrationResult(
+            optimal_cm_360=round(optimal_cm, 1),
+            baseline_cm_360=round(self.base_cm_360, 1),
+            confidence_pct=confidence,
+            best_observed_cm_360=round(best_obs.cm_per_360, 1),
+            best_observed_score=round(best_obs.score, 1),
+            predicted_peak_score=round(pred_peak_score, 1),
+            curve_cm=[round(float(v), 2) for v in grid_cm],
+            curve_mean=[round(float(v), 2) for v in mu],
+            curve_std=[round(float(v), 2) for v in std],
+            observations=list(self.observations),
+            diagnosis_lines=diagnosis,
+            training_tips=tips,
+        )

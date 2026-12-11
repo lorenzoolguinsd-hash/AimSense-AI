@@ -1,0 +1,73 @@
+"""Headless smoke tests for 3D renderer, scenario director, and desktop UI tabs."""
+
+import os
+import pygame
+
+from aimsense.app import AimSenseApp
+from aimsense.optimizer import SensitivityOptimizer
+from aimsense.renderer3d import CrosshairConfig, RangeRenderer3D
+from aimsense.scenarios import ScenarioDirector
+from tests.test_optimizer import _synthetic_round
+
+
+def test_renderer_and_scenarios_smoke():
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    pygame.init()
+    try:
+        surf = pygame.Surface((800, 600))
+        font = pygame.font.SysFont("Segoe UI", 14)
+        renderer = RangeRenderer3D(800, 600, hfov_deg=103.0)
+        for sid in ("micro_flick", "wide_flick", "angle_hold", "strafe_peek", "smooth_track", "close_box"):
+            director = ScenarioDirector(sid, seed=42)
+            director.initialize(0.0)
+            director.update(0.05, 0.05)
+            primary = director.pick_primary_target(0.0, 0.0)
+            renderer.render(
+                surf,
+                yaw_deg=0.0,
+                pitch_deg=0.0,
+                targets=director.targets,
+                pillars=director.pillars,
+                primary_target_id=primary.id if primary else None,
+                crosshair=CrosshairConfig(),
+                font=font,
+            )
+            # Raycast check should not error
+            renderer.check_hit(0.0, 0.0, director.targets, director.pillars)
+    finally:
+        pygame.quit()
+
+
+def test_app_tabs_render_smoke(tmp_path, monkeypatch):
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    monkeypatch.setattr("aimsense.storage.PROFILE_PATH", tmp_path / "profile.json")
+    app = AimSenseApp()
+    try:
+        mpos = (0, 0)
+        for tab in ("ai", "train", "converter", "analytics", "settings"):
+            app.tab = tab
+            app._draw_header(mpos)
+            if tab == "ai":
+                app._draw_ai_tab(mpos)
+            elif tab == "train":
+                app._draw_train_tab(mpos)
+            elif tab == "converter":
+                app._draw_converter_tab(mpos)
+            elif tab == "analytics":
+                app._draw_analytics_tab()
+            elif tab == "settings":
+                app._draw_settings_tab(mpos)
+
+        # Also test AI result view with GP curve
+        opt = SensitivityOptimizer(base_cm_360=35.0, total_rounds=5)
+        while not opt.is_complete:
+            cm, _ = opt.suggest_next_cm360()
+            opt.record_round(_synthetic_round(cm, true_opt=41.0))
+        app.last_calibration = opt.finalize("fortnite", 800)
+        app._switch_active_game("fortnite")
+        app.tab = "ai"
+        app._draw_ai_tab(mpos)
+        app.tab = "train"
+        app._draw_train_tab(mpos)
+    finally:
+        pygame.quit()
