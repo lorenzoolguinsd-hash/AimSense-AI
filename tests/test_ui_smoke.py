@@ -87,8 +87,15 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
         app._draw_train_tab(mpos)
         app.tab = "settings"
         app._draw_settings_tab(mpos)
+        for res_id in ("1366x768", "1920x1080", "2560x1440", "1280x720"):
+            app._set_resolution(res_id)
+            app._draw_header(mpos)
+            app._draw_ai_tab(mpos)
+            app._draw_settings_tab(mpos)
+        app._set_resolution("1366x768")
         app._toggle_fullscreen()
         assert app.profile.fullscreen is True
+        assert app.profile.resolution == "1366x768"
     finally:
         pygame.quit()
 
@@ -100,5 +107,7 @@ def test_app_tabs_render_smoke(tmp_path, monkeypatch):
         assert app2.profile.ads_multiplier_pct == 49.0
         assert app2.profile.scope_multiplier_pct == 49.0
         assert app2.profile.fullscreen is True
+        assert app2.profile.resolution == "1366x768"
+        assert app2.screen.get_size() == (1366, 768)
     finally:
         pygame.quit()

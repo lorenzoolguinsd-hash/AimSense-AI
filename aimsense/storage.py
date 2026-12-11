@@ -53,6 +53,7 @@ class UserProfile:
     crosshair_thickness: int = 2
     crosshair_dot: bool = True
     fullscreen: bool = False
+    resolution: str = "auto"  # "auto" | "1280x720" | "1366x768" | "1600x900" | "1920x1080" | "2560x1440"
     sessions: List[Dict[str, Any]] = field(default_factory=list)
     calibrations: List[Dict[str, Any]] = field(default_factory=list)
 
@@ -148,6 +149,7 @@ def load_profile(path: Optional[Path] = None) -> UserProfile:
             crosshair_thickness=int(data.get("crosshair_thickness", 2)),
             crosshair_dot=bool(data.get("crosshair_dot", True)),
             fullscreen=bool(data.get("fullscreen", False)),
+            resolution=str(data.get("resolution", "auto")),
             sessions=list(data.get("sessions", [])),
             calibrations=list(data.get("calibrations", [])),
         )
