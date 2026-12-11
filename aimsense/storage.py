@@ -7,11 +7,14 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sys
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
-from aimsense.games import cm360_to_sens, get_game, sens_to_cm360
+from aimsense.games import GAMES, cm360_to_sens, compute_edpi, format_sens, get_game, sens_to_cm360
 from aimsense.renderer3d import CrosshairConfig
 from aimsense.telemetry import RoundMetrics
+
+if TYPE_CHECKING:
+    from aimsense.optimizer import CalibrationResult
 
 
 if getattr(sys, "frozen", False):
@@ -177,3 +180,100 @@ def append_calibration_record(
     profile.calibrations.append(entry)
     profile.calibrations = profile.calibrations[-50:]
     save_profile(profile, path)
+
+
+def export_calibration_report_txt(
+    result: "CalibrationResult",
+    profile: UserProfile,
+    output_path: Optional[Path] = None,
+) -> Path:
+    """Export complete calibration results, round breakdown, and AI advice to a .txt file."""
+    now = datetime.now()
+    if output_path is None:
+        downloads = Path.home() / "Downloads"
+        target_dir = downloads if downloads.is_dir() else (DEFAULT_DATA_DIR / "reportes")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        fname = f"AimSense_AI_{profile.game_id}_{now.strftime('%Y%m%d_%H%M%S')}.txt"
+        output_path = target_dir / fname
+    else:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    gspec = get_game(profile.game_id)
+    opt_sens = cm360_to_sens(result.optimal_cm_360, profile.dpi, profile.game_id)
+    base_sens = cm360_to_sens(result.baseline_cm_360, profile.dpi, profile.game_id)
+
+    lines: List[str] = [
+        "======================================================================",
+        "               AIMSENSE AI - REPORTE DE CALIBRACION                   ",
+        "======================================================================",
+        f"Fecha y hora        : {now.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"Juego               : {gspec.name} (FOV {gspec.default_hfov} deg)",
+        f"DPI del mouse       : {int(profile.dpi)} DPI",
+        f"Sensibilidad base   : {format_sens(base_sens, profile.game_id)} ({result.baseline_cm_360:.1f} cm/360)",
+        "",
+        "--- SENSIBILIDAD OPTIMA RECOMENDADA POR IA ---------------------------",
+        f"Distancia fisica    : {result.optimal_cm_360:.1f} cm/360",
+        f"Sensibilidad {gspec.name:<15}: {format_sens(opt_sens, profile.game_id)} (eDPI: {compute_edpi(opt_sens, profile.dpi):.0f})",
+        f"Confianza del modelo: {result.confidence_pct:.1f}%",
+        f"Mejor score medido  : {result.best_observed_score:.1f}/100 ({result.best_observed_cm_360:.1f} cm/360)",
+    ]
+
+    if profile.game_id == "fortnite":
+        rec_y = opt_sens * result.recommended_y_ratio
+        lines.extend(
+            [
+                "",
+                "--- VALORES EXACTOS PARA FORTNITE ------------------------------------",
+                f"  * Sensibilidad del eje X    : {opt_sens:.1f}%",
+                f"  * Sensibilidad del eje Y    : {rec_y:.1f}% (relacion Y/X = {result.recommended_y_ratio:.2f})",
+                f"  * Sensibilidad de objetivo  : {result.recommended_ads_pct:.1f}% (ADS)",
+                f"  * Sensibilidad de la mira   : {result.recommended_scope_pct:.1f}% (Scope)",
+            ]
+        )
+
+    lines.extend(["", "--- EQUIVALENCIAS EN OTROS JUEGOS (MISMO cm/360) ---------------------"])
+    for gid, g in GAMES.items():
+        eq = cm360_to_sens(result.optimal_cm_360, profile.dpi, gid)
+        lines.append(f"  - {g.name:<20}: {format_sens(eq, gid)}")
+
+    lines.extend(["", "--- DIAGNOSTICO BIOMECANICO DEL ASISTENTE IA -----------------------"])
+    for d in result.diagnosis_lines:
+        lines.append(f"  * {d}")
+
+    lines.extend(["", "--- PLAN DE MEJORA Y RECOMENDACIONES ---------------------------------"])
+    for tip in result.training_tips:
+        lines.append(f"  -> {tip}")
+
+    lines.extend(
+        [
+            "",
+            "--- DETALLE RONDA POR RONDA ------------------------------------------",
+            "Ronda | Escenario       | Modo    | cm/360 | Score | Prec% | HS%  | TTK/Err | Overshoot | Undershoot | Ef.Trazo | Jitter",
+            "------+-----------------+---------+--------+-------+-------+------+---------+-----------+------------+----------+-------",
+        ]
+    )
+    for o in result.observations:
+        lines.append(
+            f"{o.round_index:>5} | {o.scenario_id:<15} | {o.aim_mode:<7} | {o.cm_per_360:>6.1f} | "
+            f"{o.score:>5.1f} | {o.accuracy_pct:>5.1f} | {o.headshot_pct:>4.0f} | "
+            f"{o.avg_ttk_ms:>6.0f}ms | {o.overshoot_rate*100:>8.0f}% | "
+            f"{o.undershoot_rate*100:>9.0f}% | {o.path_efficiency*100:>7.0f}% | {o.jitter_index:>6.2f}"
+        )
+
+    lines.extend(
+        [
+            "",
+            "--- CURVA BAYESIANA (RENDIMIENTO ESTIMADO VS cm/360) -----------------",
+        ]
+    )
+    step = max(1, len(result.curve_cm) // 16)
+    for i in range(0, len(result.curve_cm), step):
+        cm_v = result.curve_cm[i]
+        m_v = result.curve_mean[i]
+        s_v = result.curve_std[i]
+        bar = "#" * max(1, min(30, int(round(m_v / 3.3))))
+        lines.append(f"  {cm_v:>5.1f} cm/360 : {m_v:>5.1f} +/- {s_v:>4.1f} | {bar}")
+
+    lines.append("======================================================================")
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return output_path

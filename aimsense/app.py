@@ -24,6 +24,7 @@ from aimsense.storage import (
     UserProfile,
     append_calibration_record,
     append_training_session,
+    export_calibration_report_txt,
     load_profile,
     save_profile,
 )
@@ -714,21 +715,39 @@ class AimSenseApp:
                 self._sync_inputs_from_profile()
                 self.status_msg = f"Sensibilidad aplicada: {opt_sens_str} ({res.optimal_cm_360:.1f} cm/360)"
 
+            def export_txt() -> None:
+                out_path = export_calibration_report_txt(res, self.profile)
+                self.status_msg = f"Reporte descargado: {out_path}"
+                if os.name == "nt" and os.environ.get("SDL_VIDEODRIVER") != "dummy":
+                    try:
+                        os.startfile(str(out_path))  # type: ignore[attr-defined]
+                    except Exception:
+                        pass
+
             apply_btn = Button(
-                pygame.Rect(910, 102, 260, 44),
+                pygame.Rect(890, 100, 280, 44),
                 "Aplicar a mi Perfil",
                 bg=ACCENT_DARK,
                 border=ACCENT,
             )
+            export_btn = Button(
+                pygame.Rect(890, 154, 136, 40),
+                "Descargar .TXT",
+                bg=(28, 72, 120),
+                border=BLUE,
+            )
             re_btn = Button(
-                pygame.Rect(910, 156, 260, 38),
-                "Nueva Calibración",
+                pygame.Rect(1034, 154, 136, 40),
+                "Recalibrar",
                 bg=CARD_ALT,
             )
             apply_btn.draw(self.screen, self.font_h2, apply_btn.hit(mpos))
-            re_btn.draw(self.screen, self.font_body, re_btn.hit(mpos))
+            export_btn.draw(self.screen, self.font_sm, export_btn.hit(mpos))
+            re_btn.draw(self.screen, self.font_sm, re_btn.hit(mpos))
             if apply_btn.hit(mpos):
                 actions.append(("apply_opt", apply_opt))
+            if export_btn.hit(mpos):
+                actions.append(("export_txt", export_txt))
             if re_btn.hit(mpos):
                 actions.append(("recal", lambda: setattr(self, "last_calibration", None)))
 

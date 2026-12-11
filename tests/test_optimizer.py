@@ -78,3 +78,24 @@ def test_fortnite_optimizer_uses_tracking_br_schedule_and_ads_advice():
     assert 22.0 <= res.recommended_ads_pct <= 92.0
     assert 20.0 <= res.recommended_scope_pct <= 90.0
     assert any("Fortnite 4 valores" in line and "Objetivo (ADS)" in line for line in res.diagnosis_lines)
+
+
+def test_export_calibration_report_txt(tmp_path):
+    from aimsense.storage import UserProfile, export_calibration_report_txt
+
+    opt = SensitivityOptimizer(base_cm_360=22.9, total_rounds=5, game_id="fortnite")
+    while not opt.is_complete:
+        cm, _ = opt.suggest_next_cm360()
+        opt.record_round(_synthetic_round(cm, true_opt=28.0))
+    res = opt.finalize(game_id="fortnite", dpi=800)
+
+    prof = UserProfile(game_id="fortnite", dpi=800.0, cm_per_360=22.9)
+    out = export_calibration_report_txt(res, prof, output_path=tmp_path / "reporte.txt")
+    assert out.exists()
+    content = out.read_text(encoding="utf-8")
+    assert "AIMSENSE AI - REPORTE DE CALIBRACION" in content
+    assert "VALORES EXACTOS PARA FORTNITE" in content
+    assert "DIAGNOSTICO BIOMECANICO DEL ASISTENTE IA" in content
+    assert "PLAN DE MEJORA Y RECOMENDACIONES" in content
+    assert "DETALLE RONDA POR RONDA" in content
+    assert "CURVA BAYESIANA" in content
